@@ -4641,6 +4641,7 @@ static bool effectsFocusTest(void) {
 #include "light_test.inc"
 #include "hover_test.inc"
 #include "feedback_test.inc"
+#include "ground_test.inc"
 
 static bool updateLogGood = false; // looked at before every test, so that "log" has nothing more to do
 
@@ -4664,6 +4665,7 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "paws") == 0) ok = pawsTest();
 	if (strcmp(testFocus, "bind") == 0) ok = bindTest();
 	if (strcmp(testFocus, "feedback") == 0) ok = feedbackTest();
+	if (strcmp(testFocus, "ground") == 0) ok = groundFocusTest();
 	if (strcmp(testFocus, "feedbacklive") == 0) ok = feedbackLiveTest();
 	if (strncmp(testFocus, "plug-", 5) == 0) ok = pluginTest(testFocus + 5);
 	if (strcmp(testFocus, "prospect") == 0) ok = prospectTest();

@@ -7,6 +7,7 @@ This branch holds the changes being prepared for the version after 1.2-beta. The
 | [App Feedback](#app-feedback) | New feature | Finished, not yet tested on a real 3DS |
 | [App log](#app-log) | New feature | Finished, not yet tested on a real 3DS |
 | [Smoother performance](#smoother-performance) | Improvement | Built and timed on a New 3DS XL, not yet tested in normal play |
+| [Ground items disappearing](#ground-items-disappearing) | Bug fix | Finished, not yet tested on a real 3DS |
 | [Old 3DS version](#old-3ds-version) | Separate build | In progress, no date |
 
 ## New features
@@ -81,7 +82,9 @@ These are from a benchmark that turns the camera around, without players, NPCs o
 
 ## Bug fixes
 
-None yet since 1.2-beta. Fixes will be listed here, with before and after pictures when the difference can be seen.
+### Ground items disappearing
+
+Items on the ground could vanish as you walked towards them, such as the ones in the Lumbridge kitchen, monster drops, or your own items after a death. They were still there on the server, but the app forgot them whenever it loaded the next part of the map. Now it keeps them.
 
 ## Planned
 
