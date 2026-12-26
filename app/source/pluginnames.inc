@@ -98,7 +98,7 @@ static void putPlayerNames(int width) {
 		for (int k = 0; k < talkCount && !over; k++)
 			over = talkAt[k].who != n && left - 2 < talkAt[k].x + talkAt[k].half && left + w + 2 > talkAt[k].x - talkAt[k].half && bottom > talkAt[k].bottom - talkAt[k].height && bottom - high < talkAt[k].bottom;
 		if (over) continue;
-		if (bottom - high < 16 || cornerTaken(left + w + 2, bottom - high, width) || from - bottom > high * 3 / 2) continue; // under the line for what a press does, or no longer clear whose it is
+		if (bottom - high < 16 + barRoom() || cornerTaken(left + w + 2, bottom - high, width) || from - bottom > high * 3 / 2) continue; // under the line for what a press does, or no longer clear whose it is
 		overlaySolid = 125;
 		putBlock(left - 2, bottom - high, w + 4, high, 0, 0, 0, width);
 		overlaySolid = 255;

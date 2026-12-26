@@ -29,6 +29,8 @@ These changes were made between November and December 2026. The history of this 
 | Ground Items | GroundItems | downthecrop, with thanks to Chisato for the original skeleton |
 | Player Names | Craftify | bushtail |
 
+The Status Bar plugin was made for this app and is not based on another plugin.
+
 ## Libraries in the finished app
 
 | Library | Licence |

@@ -1,10 +1,11 @@
 // Plugins of the 2009scape client, made again for this one, and the page that turns each on and off. All are off at first.
 // The originals are at https://gitlab.com/2009scape/tools/client-plugins, and what is taken from each names its makers.
+// The Status Bar is our own.
 
 static const struct {
 	const char *name, *does;
 	int pref;
-	const char *from, *by; // the original and who made it
+	const char *from, *by; // the original and who made it, or nothing
 } PLUGINS[] = {
 	{"Slayer Tracker", "Your Slayer task and the kills left.", PREF_SLAYER, "SlayerTrackerPlugin", "Ceikry, Greg"},
 	{"XP Drops", "The XP you gain floats up on the game.", PREF_XP_DROPS, "XPDropPlugin", "Ceikry"},
@@ -18,6 +19,7 @@ static const struct {
 	{"Quick Reply", "Answers your last private message.", PREF_REPLY, "TabReply", "Ceikry"},
 	{"Ground Items", "Names over what lies on the ground.", PREF_GROUND, "GroundItems", "downthecrop"},
 	{"Player Names", "Names over the players near you.", PREF_NAMES, "Craftify", "bushtail"},
+	{"Status Bar", "Wi-Fi, the time and your battery.", PREF_STATUS, NULL, NULL},
 };
 #define PLUGIN_COUNT ((int)(sizeof(PLUGINS) / sizeof(PLUGINS[0])))
 #define PLUGIN_ROW_H 40
@@ -69,6 +71,8 @@ static const struct {
 	{PREF_NAMES, "Show", "Whose names you see.", PREF_NAMES_WHO, {"Everyone", "Friends", "Friends+Clan"}},
 	{PREF_NAMES, "Names at Once", "The nearest come first.", PREF_NAMES_MANY, {"8", "5", "3"}},
 	{PREF_NAMES, "Your Own Name", "Over your own head as well.", PREF_NAMES_SELF, {"Off", "On"}},
+	{PREF_STATUS, "Clock", "How the time is written.", PREF_STATUS_CLOCK, {"12-hour", "24-hour"}},
+	{PREF_STATUS, "Battery", "A percentage, or just the icon.", PREF_STATUS_BATTERY, {"Percent", "Icon only"}},
 };
 #define PLUGIN_SETTING_COUNT ((int)(sizeof(PLUGIN_SETTINGS) / sizeof(PLUGIN_SETTINGS[0])))
 #define PLUGIN_NUMBERS_FILE AUTOTEST_DIR "plugins.txt"
@@ -218,6 +222,7 @@ static void drawPluginInside(u8* fb, int width) {
 		for (int k = 0; k < 4 && PLUGIN_NOTES[i].lines[k]; k++, y += PLUGIN_NOTE_LINE_H) drawFitted(fb, width, &smallFont, PLUGIN_NOTES[i].lines[k], 10, y + 6 - pageScroll, width - SCROLL_W - 18, 230, 214, 180);
 		y += 8;
 	}
+	if (!PLUGINS[pluginInside].from) return;
 	// At the foot of the page, or after the last setting where they do not all fit.
 	if (y < PAGE_BOTTOM - PLUGIN_CREDIT_H + 2) y = PAGE_BOTTOM - PLUGIN_CREDIT_H + 2;
 	snprintf(text, sizeof(text), "Adapted from \"%s\" by \"%s\".", PLUGINS[pluginInside].from, PLUGINS[pluginInside].by);

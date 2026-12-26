@@ -194,7 +194,7 @@ static int totalLeft = 1 << 20; // where the box with it began last time, or far
 // Whether a name would end up behind what is in the corner: the hitpoints and what is below them, or the total XP.
 static bool cornerTaken(int right, int top, int width) {
 	int end = orbsEnd + (slayerBox.shown ? ORB_H + ORB_GAP : 0);
-	return (right > width - ORB_W - 5 && top < end) || (right > totalLeft - 2 && top < XP_TOP + XP_TOTAL_H - 1);
+	return (right > width - ORB_W - 5 && top < end) || (right > totalLeft - 2 && top < barRoom() + XP_TOP + XP_TOTAL_H - 1);
 }
 
 static long long totalXp(void) {
@@ -218,7 +218,8 @@ static void putXp(int width) {
 	xpFrameAt = now;
 	xpShown = 0;
 	xpUpdate(now);
-	int right = width - ORB_W - 9, end = XP_TOP;
+	const int top = XP_TOP + barRoom();
+	int right = width - ORB_W - 9, end = top;
 	char text[32];
 	if (prefs[PREF_XP_TOTAL] && mapVisible()) {
 		if (prefs[PREF_TOTAL_COUNT]) {
@@ -228,8 +229,8 @@ static void putXp(int width) {
 		int w = font_width(&smallFont, text) + 8;
 		if (overlayVerts + 1200 <= overlayMost) {
 			totalLeft = right - w;
-			putPluginBox(right - w, XP_TOP - 2, w, XP_TOTAL_H, width);
-			putText(&smallFont, text, right - w + 4, XP_TOP, 255, 255, 255, width);
+			putPluginBox(right - w, top - 2, w, XP_TOTAL_H, width);
+			putText(&smallFont, text, right - w + 4, top, 255, 255, 255, width);
 		}
 		end += XP_TOTAL_H;
 	}
@@ -344,7 +345,7 @@ static void putGlobes(int width) {
 	globeCount = kept;
 	if (!globeCount || !mapVisible()) return;
 	// In the middle, unless that is where the XP drops are, as on the narrower screen.
-	int w = globeCount * (GLOBE_SIZE + GLOBE_GAP) - GLOBE_GAP, left = (width - w) / 2, top = GLOBE_TOP;
+	int w = globeCount * (GLOBE_SIZE + GLOBE_GAP) - GLOBE_GAP, left = (width - w) / 2, top = GLOBE_TOP + barRoom();
 	int most = width - ORB_W - 9 - (prefs[PREF_XP_DROPS] || prefs[PREF_XP_TOTAL] ? GLOBE_XP_ROOM : 0);
 	if (left + w > most) left = most - w;
 	for (int i = 0; overlayPicture && i < overlayPartCount; i++) { // below what the server has put there

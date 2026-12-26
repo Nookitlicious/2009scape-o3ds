@@ -2,6 +2,7 @@
 // so each letter goes out as small rectangles, one per run of pixels. Nothing is built when there is no text.
 
 #define OVERLAY_VERTS 12000
+#define BAR_VERTS 1200        // kept for the status bar, and more than it ever takes
 #define OVERLAY_ROWS 4        // the most message rows shown at once
 #define OVERLAY_SHOW_MS 5000
 #define OVERHEAD_SHOW_MS 3000 // 150 of the client's 20 ms ticks
@@ -818,7 +819,7 @@ static void updateTip(void) {
 
 static void putTip(int width) {
 	const MenuEntry* e = &tip.entry;
-	int before = overlayVerts, x = 4, length = (int)strlen(e->label), level = e->levelAt ? e->levelAt : length;
+	int before = overlayVerts, x = 4, y = 3 + barRoom(), length = (int)strlen(e->label), level = e->levelAt ? e->levelAt : length;
 	tipVerts = 0;
 	if (!tip.shown || !length) return;
 	const struct { int from, to; u32 rgb; } parts[3] = {{0, e->nameAt, 0xFFFFFF}, {e->nameAt, level, e->nameRgb}, {level, length, e->levelRgb}};
@@ -826,12 +827,12 @@ static void putTip(int width) {
 	for (int i = 0; i < 3; i++) {
 		if (parts[i].to <= parts[i].from) continue;
 		snprintf(text, sizeof(text), "%.*s", parts[i].to - parts[i].from, e->label + parts[i].from);
-		putText(&overheadFont, text, x, 3, (u8)(parts[i].rgb >> 16), (u8)(parts[i].rgb >> 8), (u8)parts[i].rgb, width);
+		putText(&overheadFont, text, x, y, (u8)(parts[i].rgb >> 16), (u8)(parts[i].rgb >> 8), (u8)parts[i].rgb, width);
 		x += font_width(&overheadFont, text);
 	}
 	if (tip.more > 0) {
 		snprintf(text, sizeof(text), " / %d more options", tip.more);
-		putText(&overheadFont, text, x, 3, 255, 255, 255, width);
+		putText(&overheadFont, text, x, y, 255, 255, 255, width);
 	}
 	tipVerts = overlayVerts - before;
 }
@@ -850,6 +851,7 @@ static void drawTextOverlay(void) {
 	overlayMost -= menuRoom;
 	if (dialogIsHint()) overlayMost -= overlayHintVerts ? overlayHintVerts + 300 : OVERLAY_VERTS / 2;
 	if (tip.shown) overlayMost -= tipVerts + 600;
+	if (barRoom()) overlayMost -= BAR_VERTS;
 	speechCount = 0;
 	putPlayerNames(width); // these two behind all else
 	putGroundNames(width);
@@ -875,6 +877,7 @@ static void drawTextOverlay(void) {
 	cycleAt += (u32)cycles * 20;
 	putOverlays(width, cycles, pictureAt);
 	overlayMost = OVERLAY_VERTS - menuRoom;
+	putStatusBar(width);
 	putTip(width);
 	putOrbs(width);
 	int rowsEnd = overlaysFloor() - 4, before = overlayVerts;

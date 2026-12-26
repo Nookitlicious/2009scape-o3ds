@@ -68,7 +68,7 @@ static int orbPlace(int left, int top) {
 
 static void putOrbs(int width) {
 	static const int SCREENS[2] = {ORB_HITPOINTS_SCREEN, ORB_PRAYER_SCREEN}, SKILLS[2] = {3, 5}, PICTURES[2] = {ORB_HEART_SPRITE, ORB_PRAYER_SPRITE};
-	int left = width - ORB_W - 3, top = 3;
+	int left = width - ORB_W - 3, top = 3 + barRoom();
 	orbsDrawn = 0;
 	for (int i = 0; i < 2; i++) {
 		if (!net_interface_is_open(&net, SCREENS[i]) || prefs[i ? PREF_NO_PRAYER : PREF_NO_HEALTH]) continue;

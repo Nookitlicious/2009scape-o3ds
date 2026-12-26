@@ -313,6 +313,8 @@ static void updateOverlays(double frameMs);
 static void updateOrbs(void);
 static void putOrbs(int width);
 static void putPlugins(int width);
+static void putStatusBar(int width);
+static int barRoom(void); // what the status bar takes of the top of the game
 static void putSwapButton(int width);
 static void drawOverlayPicture(void);
 static void putOverlays(int width, double cycles, int* at);
@@ -1014,6 +1016,7 @@ static void frameTick(double frameMs, bool* sceneReady) {
 #include "screens.inc"
 #include "overlays.inc"
 #include "orbs.inc"
+#include "statusbar.inc"
 #include "plugingame.inc"
 #include "pluginground.inc"
 #include "pluginnames.inc"

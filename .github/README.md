@@ -5,6 +5,7 @@ This branch holds the changes being prepared for the version after 1.2-beta. The
 | Change | Kind | Status |
 | --- | --- | --- |
 | [App Feedback](#app-feedback) | New feature | Finished, not yet tested on a real 3DS |
+| [Status Bar plugin](#status-bar-plugin) | New feature | Finished, not yet tested on a real 3DS |
 | [App log](#app-log) | New feature | Finished, not yet tested on a real 3DS |
 | [Smoother performance](#smoother-performance) | Improvement | Built and timed on a New 3DS XL, not yet tested in normal play |
 | [Ground items disappearing](#ground-items-disappearing) | Bug fix | Finished, not yet tested on a real 3DS |
@@ -50,6 +51,16 @@ It is only for the 3DS app, not for the 2009scape server.
 - The app version and console model are sent along. Issues also include the app log, unless you turn that off.
 - To prevent spam, you can send something every 10 minutes, and up to 5 times a day.
 - If sending fails, what you typed is kept until you close the app.
+
+### Status Bar plugin
+
+A thin bar at the top of the game with Wi-Fi strength, the time and your battery. Turn it on from the Plugins page on the Settings tab. It is off at first.
+
+<p align="center"><img src="../docs/status-bar.png" width="400" alt="The game with the status bar at the top"></p>
+
+- The clock can be 12-hour or 24-hour.
+- The battery can show a percentage or only the icon.
+- Everything else at the top of the game moves down to make room for it.
 
 ### App log
 
