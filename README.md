@@ -16,6 +16,8 @@ An unofficial 2009scape client for the New Nintendo 3DS
 
 The game runs on one screen and the menus on the other. Press Select, or a Swap button on either screen, at any time to swap them: play on the top screen with the cursor, or on the bottom screen with the stylus.
 
+The app is currently in its beta phase of development. That means updates are frequent, sometimes multiple per day. New bugs may exist with each update, and certain features may changes, be added, or be removed.
+
 <table align="center">
   <tr>
     <td align="center"><img src="docs/game-top.png" width="400" alt="The game on the top screen and the inventory on the bottom screen"></td>
