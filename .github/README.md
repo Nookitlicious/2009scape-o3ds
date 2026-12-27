@@ -4,11 +4,11 @@ This branch holds the changes being prepared for versions after 1.2-beta. They a
 
 | Change | Kind | Status |
 | --- | --- | --- |
-| [App Feedback](#app-feedback) | New feature | Finished, not yet tested on a real 3DS |
-| [Status Bar plugin](#status-bar-plugin) | New feature | Finished, not yet tested on a real 3DS |
-| [App log](#app-log) | New feature | Finished, not yet tested on a real 3DS |
+| [App Feedback](#app-feedback) | New feature | Finished and tested on a New 3DS XL |
+| [Status Bar plugin](#status-bar-plugin) | New feature | Finished and tested on a New 3DS XL |
+| [App log](#app-log) | New feature | Finished and tested on a New 3DS XL |
 | [Smoother performance](#smoother-performance) | Improvement | Built and timed on a New 3DS XL |
-| [Ground items disappearing](#ground-items-disappearing) | Bug fix | Finished, not yet tested on a real 3DS |
+| [Ground items disappearing](#ground-items-disappearing) | Bug fix | Finished and tested on a New 3DS XL |
 | [Old 3DS version](#old-3ds-version) | Separate build | In progress, no date |
 
 ## New features
@@ -111,8 +111,8 @@ A separate build for the original 3DS and 2DS, which have less memory and a slow
 
 ## Before the release
 
-- [x] App Feedback works from the app to the Issues page, tested in an emulator
-- [ ] Test on a real New 3DS
+- [x] App Feedback works from the app to the Issues page
+- [x] Test on a real New 3DS
 - [ ] Version number and in-app update log
 
 Have an idea or found a problem? Post it on the [Issues page](https://github.com/deathbygin/2009scape-3ds/issues).
