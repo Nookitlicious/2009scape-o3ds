@@ -100,7 +100,7 @@ static char loadReport[400] = "";
 static u16* mapImage; // the scene at 4 pixels per tile, north up
 static float targetX, targetZ, targetH; // view space, in tiles
 static float yaw = 0.0f, pitch = 0.6f, zoom = 13.0f;
-static int sceneIndex = 0, radiusIndex = 1, modeIndex = 0;
+static int sceneIndex = 0, radiusIndex = 2, modeIndex = 0;
 static int uLoc_mvp;
 static shaderProgram_s gameProgram;
 static C3D_Mtx modelScale;
