@@ -320,9 +320,12 @@ static const LocDef* get_loc(Scene* s, int id) {
 	uint32_t group = (uint32_t)id >> 8;
 	if (id < 0 || group >= locGroupCount) return NULL;
 	if (locDefs[id]) return locDefs[id];
-	if (!locGroups[group].data && js5_read_group(s->cache, 16, group, NULL, &locGroups[group]) != 0) {
-		locGroups[group].data = NULL;
-		return NULL;
+	// The thread that builds the map and the game may both be here. Whoever comes second uses what the first has made.
+	if (!locGroups[group].data) {
+		Js5Buffer read;
+		if (js5_read_group(s->cache, 16, group, NULL, &read) != 0) return NULL;
+		locGroups[group].size = read.size; // always the same for this group
+		if (!__sync_bool_compare_and_swap(&locGroups[group].data, NULL, read.data)) free(read.data);
 	}
 	LocDef* d = malloc(sizeof(LocDef));
 	if (!d) return NULL;
@@ -333,8 +336,8 @@ static const LocDef* get_loc(Scene* s, int id) {
 	} else {
 		loc_decode(d, id, NULL, 0);
 	}
-	locDefs[id] = d;
-	return d;
+	if (!__sync_bool_compare_and_swap(&locDefs[id], NULL, d)) free(d);
+	return locDefs[id];
 }
 
 // What was made from the old ones may still be in use, so the definitions themselves are left alone.
@@ -1007,7 +1010,9 @@ void scene_add_loc(Scene* s, const LocPlacement* p) {
 
 // ---- merging normals between neighbours ----
 
-static int tagsA[10000], tagsB[10000], mergeGeneration = 0;
+#define MERGE_TAGS 10000
+// Each thread that merges has its own, for as long as it takes.
+static __thread int *tagsA, *tagsB, mergeGeneration;
 
 static int can_merge(const SceneEntity* e) {
 	return e && e->kind == ENTITY_RAW;
@@ -1021,6 +1026,7 @@ static void ensure_merged(SceneEntity* e) {
 }
 
 static void merge_normals(SceneEntity* a, SceneEntity* m, int offsetX, int offsetY, int offsetZ, int markTriangles) {
+	if (!tagsA) return;
 	const SceneBase* ab = a->base;
 	const SceneBase* mb = m->base;
 	Bounds b = bounds_of(m->vx, m->vy, m->vz, mb->vertexCount);
@@ -1145,7 +1151,7 @@ static void finish_entity(Scene* s, SceneEntity* e) {
 	e->mergedSet = NULL;
 }
 
-void scene_merge(Scene* s) {
+static void merge_all(Scene* s) {
 	for (int level = 0; level < SCENE_LEVELS; level++) {
 		for (int x = 0; x < SCENE_SIZE; x++) {
 			if (cancelled(s)) return;
@@ -1176,6 +1182,15 @@ void scene_merge(Scene* s) {
 			}
 		}
 	}
+}
+
+void scene_merge(Scene* s) {
+	int* tags = calloc(2 * MERGE_TAGS, sizeof(int));
+	tagsA = tags; // without them the seams between objects are only a little harder
+	tagsB = tags ? tags + MERGE_TAGS : NULL;
+	mergeGeneration = 0;
+	merge_all(s);
+	free(tags);
 }
 
 void scene_add_sunk(Scene* s, const LocPlacement* p, int32_t (*h)[105]) {

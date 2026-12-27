@@ -153,6 +153,7 @@ static bool selfTest = false; // set only while the self-test runs
 static void testLog(const char* text);
 static void meshHashAll(void);
 static void meshHashLater(void);
+static void meshHashNone(void);
 static void forgetHidden(void);
 static void meshMarkChanged(const void* address, size_t size);
 

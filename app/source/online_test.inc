@@ -3273,7 +3273,8 @@ static bool crossTo(int x, int y, const char* name, int walkX) {
 	static KnownObject before[8000], during[8000], after[8000];
 	char command[40], path[96];
 	long swaps = mapSwaps, pauses = mapPauses, noRoom = mapNoRoom, rebuilds = net.rebuilds;
-	int beforeCount = rememberObjects(before, 8000, 6, false);
+	while (settling) gameFrames(20); // the next map is not begun before that
+	int beforeCount = rememberObjects(before, 8000, 6, true);
 	snprintf(command, sizeof(command), "tele %d %d 0", x, y);
 	net_command(&net, command);
 	for (int t = 0; t < 5000 && net.rebuilds == rebuilds; t += 20) gameFrames(20);
@@ -3797,9 +3798,13 @@ static bool reconnectFocusTest(void) {
 	bool all = true;
 	for (int round = 0; round < 2; round++) {
 		int x = net_world_x(&net), y = net_world_y(&net);
+		int tries = 0;
 		if (round == 0) shutdown(net.sock, SHUT_RDWR);
-		else net.lastHeardMs = nowMs() - NET_SILENCE_MS; // as if nothing had come for that long
-		for (int t = 0; t < 100 && online; t++) frameTick(16.7, testScene);
+		for (int t = 0; t < 100 && online; t++) {
+			if (round) net.lastHeardMs = nowMs() - NET_SILENCE_MS; // as if nothing had come for that long. A message that is already here undoes it
+			frameTick(16.7, testScene);
+			tries++;
+		}
 		bool noticed = !online && net.dropped && !net.loggedOut;
 		char why[64];
 		snprintf(why, sizeof(why), "%.60s", net.error);
@@ -3812,6 +3817,7 @@ static bool reconnectFocusTest(void) {
 		for (int i = 0; i < BAG_SLOTS; i++) if (bagItemAt(i) >= 0) items++;
 		bool same = online && !net.inLobby && abs(net_world_x(&net) - x) < 3 && abs(net_world_y(&net) - y) < 3;
 		bool secret = password[0] == 0;
+		fprintf(testOut, "reconnect tries=%d\n", tries);
 		fprintf(testOut, "reconnect round=%d noticed=%d why='%s' back=%d ms=%ld same_place=%d lobby=%d npcs=%d items=%d typed_password_gone=%d scene=%d\n", round, noticed, why, back, took, same, net.inLobby, net.npcCount, items, secret, *testScene);
 		all &= noticed && back && same && secret && *testScene;
 		if (!back) return false;
@@ -4625,6 +4631,7 @@ static bool effectsFocusTest(void) {
 #include "parity_test.inc"
 #include "five_test.inc"
 #include "crowd_test.inc"
+#include "ahead_test.inc"
 #include "move_test.inc"
 #include "ten_test.inc"
 #include "gaps_test.inc"
@@ -4756,6 +4763,7 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "pillory") == 0) ok = pilloryFocusTest();
 	if (strcmp(testFocus, "swap") == 0) ok = swapFocusTest();
 	if (strcmp(testFocus, "arrivals") == 0) ok = arrivalsFocusTest();
+	if (strcmp(testFocus, "ahead") == 0) ok = aheadFocusTest();
 	if (strcmp(testFocus, "cross") == 0) ok = crossFocusTest();
 	if (strcmp(testFocus, "private") == 0) ok = privateFocusTest();
 	if (strcmp(testFocus, "keys") == 0) ok = keysFocusTest();

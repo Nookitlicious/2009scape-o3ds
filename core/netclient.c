@@ -498,7 +498,16 @@ static void enter_area(NetClient* c, int zoneX, int zoneY, int localX, int local
 	c->groundVersion++;
 	c->rebuildPending = 1;
 	c->rebuilds++;
-	c->changeCount = 0; // anything older belonged to the previous scene
+	// So do changes to objects that are still waiting.
+	for (int waiting = c->changeCount; waiting > 0; waiting--) {
+		NetLocChange change;
+		net_next_change(c, &change);
+		int x = change.x - shiftX, y = change.y - shiftY;
+		if (x < 0 || y < 0 || x >= 104 || y >= 104) continue;
+		change.x = (uint8_t)x;
+		change.y = (uint8_t)y;
+		c->changes[(c->changeHead + c->changeCount++) % NET_MAX_CHANGES] = change;
+	}
 }
 
 static void add_hit(NetNpc* n, int damage, int type) {

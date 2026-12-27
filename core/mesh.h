@@ -97,8 +97,14 @@ static inline int mesh_floor(const TerrainScene* t, int level, int x, int y) {
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize);
 
 // Keeps only the chunks touching a square of tiles and packs them together at pool, which must not be after the
-// mesh's present place. Placed objects are forgotten, since they no longer match.
+// mesh's present place. The list of placed objects is cut down with them.
 void mesh_trim(Mesh* mesh, uint8_t* pool, int minX, int minY, int maxX, int maxY);
+
+// How much room that would leave in use.
+size_t mesh_trimmed_size(const Mesh* mesh, int minX, int minY, int maxX, int maxY);
+
+// Moves one chunk to a lower place in the pool, and returns its size.
+size_t mesh_move_chunk(MeshChunk* chunk, uint8_t* to);
 
 // Writes the objects on one tile as a plain triangle list, in pieces counted in vertices. pieces has room for MESH_PIECES.
 // Returns the number of vertices.
