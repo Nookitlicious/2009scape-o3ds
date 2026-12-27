@@ -745,6 +745,15 @@ static void free_entity(SceneEntity* e) {
 
 // ---- placing entities ----
 
+// Nearly all scenes are either a whole map or a single object, and that one should not cost a walk over every tile.
+static void tile_used(Scene* s, int level, int x, int y) {
+	const int at[3] = {level, x, y};
+	for (int i = 0; i < 3; i++) {
+		if (s->high[i] == 0 || at[i] < s->low[i]) s->low[i] = at[i];
+		if (at[i] >= s->high[i]) s->high[i] = at[i] + 1;
+	}
+}
+
 static int add_scenery(Scene* s, int level, int x, int y, int zFine, int xSize, int ySize, SceneEntity* e) {
 	if (!e) return 1;
 	for (int tx = x; tx < x + xSize; tx++)
@@ -771,6 +780,7 @@ static int add_scenery(Scene* s, int level, int x, int y, int zFine, int xSize, 
 		for (int ty = y; ty < y + ySize; ty++) {
 			SceneTile* t = &s->tiles[level][tx][ty];
 			t->scenery[t->sceneryCount++] = c;
+			tile_used(s, level, tx, ty);
 		}
 	return 1;
 }
@@ -790,6 +800,7 @@ static void set_wall(Scene* s, int level, int x, int y, int zFine, SceneEntity* 
 	w->interactable = s->placeInteractable;
 	w->hasMapscene = s->placeMapscene;
 	s->tiles[level][x][y].wall = w;
+	tile_used(s, level, x, y);
 }
 
 static void set_decor(Scene* s, int level, int x, int y, int height, SceneEntity* primary, SceneEntity* secondary, int xOffset, int yOffset, int locId) {
@@ -805,6 +816,7 @@ static void set_decor(Scene* s, int level, int x, int y, int height, SceneEntity
 	d->yOffset = yOffset;
 	d->locId = locId;
 	s->tiles[level][x][y].decor = d;
+	tile_used(s, level, x, y);
 }
 
 static void adjust_decor(Scene* s, int level, int x, int y, int walloff) {
@@ -933,6 +945,7 @@ void scene_add_loc(Scene* s, const LocPlacement* p) {
 					g->locId = p->id;
 					g->orientation = (uint8_t)orientation;
 					s->tiles[plane][x][y].ground = g;
+					tile_used(s, plane, x, y);
 				}
 			}
 		}
@@ -1152,10 +1165,10 @@ static void finish_entity(Scene* s, SceneEntity* e) {
 }
 
 static void merge_all(Scene* s) {
-	for (int level = 0; level < SCENE_LEVELS; level++) {
-		for (int x = 0; x < SCENE_SIZE; x++) {
+	for (int level = s->low[0]; level < s->high[0]; level++) {
+		for (int x = s->low[1]; x < s->high[1]; x++) {
 			if (cancelled(s)) return;
-			for (int y = 0; y < SCENE_SIZE; y++) {
+			for (int y = s->low[2]; y < s->high[2]; y++) {
 				SceneTile* t = &s->tiles[level][x][y];
 				SceneWall* w = t->wall;
 				if (w && can_merge(w->primary)) {
@@ -1272,11 +1285,20 @@ void scene_drop_sources(Scene* s) {
 		}
 }
 
+#define SCENE_KEEP_MODELS (160 * 1024)
+
+static size_t models_size(SceneModel* const* models) {
+	size_t size = 0;
+	for (int i = 0; i < SCENE_MODEL_BUCKETS; i++)
+		for (const SceneModel* m = models[i]; m; m = m->next) size += sizeof(SceneModel) + (size_t)m->model.vertexCount * 16 + (size_t)m->model.triangleCount * 24;
+	return size;
+}
+
 void scene_free(Scene* s) {
 	// Backwards, because an object covering several tiles is freed at its first one, and the others still point at it.
-	for (int l = 0; l < SCENE_LEVELS; l++) {
-		for (int x = SCENE_SIZE - 1; x >= 0; x--) {
-			for (int y = SCENE_SIZE - 1; y >= 0; y--) {
+	for (int l = s->low[0]; l < s->high[0]; l++) {
+		for (int x = s->high[1] - 1; x >= s->low[1]; x--) {
+			for (int y = s->high[2] - 1; y >= s->low[2]; y--) {
 				SceneTile* t = &s->tiles[l][x][y];
 				if (t->wall) {
 					free_entity(t->wall->primary);
@@ -1300,8 +1322,11 @@ void scene_free(Scene* s) {
 					}
 				}
 			}
+			memset(&s->tiles[l][x][s->low[2]], 0, sizeof(SceneTile) * (size_t)(s->high[2] - s->low[2]));
 		}
 	}
+	memset(s->low, 0, sizeof(s->low));
+	memset(s->high, 0, sizeof(s->high));
 	for (int i = 0; i < SCENE_BASE_BUCKETS; i++) {
 		SceneBase* b = s->bases[i];
 		while (b) {
@@ -1316,9 +1341,8 @@ void scene_free(Scene* s) {
 		}
 		s->bases[i] = NULL;
 	}
-	free_models(s->models);
+	if (!s->keepModels || models_size(s->models) > SCENE_KEEP_MODELS) free_models(s->models);
 	terrain_scene_free(&s->terrain);
-	memset(s->tiles, 0, sizeof(s->tiles));
 	free(s->sounds);
 	s->sounds = NULL;
 	s->soundCount = s->soundRoom = 0;
@@ -2020,9 +2044,9 @@ static void resolve_entity(Scene* s, SceneEntity* e) {
 }
 
 void scene_resolve_dynamic(Scene* s) {
-	for (int l = 0; l < SCENE_LEVELS; l++)
-		for (int x = 0; x < SCENE_SIZE; x++)
-			for (int y = 0; y < SCENE_SIZE; y++) {
+	for (int l = s->low[0]; l < s->high[0]; l++)
+		for (int x = s->low[1]; x < s->high[1]; x++)
+			for (int y = s->low[2]; y < s->high[2]; y++) {
 				SceneTile* t = &s->tiles[l][x][y];
 				if (t->wall) {
 					resolve_entity(s, t->wall->primary);
@@ -2086,7 +2110,7 @@ void scene_find_floors(Scene* s) {
 				int footing = 0, shelf = 0;
 				const SceneGround* g = tile->ground;
 				if (g && has_shape(g->entity) && is_footing(scene_get_loc(s, g->locId)))
-					footing = surface_above(g->entity, g->xFine, g->yFine, g->zFine, px, py, ground, FOOTING_MOST);
+					footing = surface_above(g->entity, g->xFine, g->yFine, g->zFine - SCENE_GROUND_LIFT, px, py, ground, FOOTING_MOST + SCENE_GROUND_LIFT);
 				for (int i = 0; i < tile->sceneryCount; i++) {
 					const SceneScenery* o = tile->scenery[i];
 					if (!o || !has_shape(o->entity)) continue;

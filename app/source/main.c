@@ -257,6 +257,8 @@ static void resetHead(void);
 static void applyPoolResets(void);
 static void poseAhead(void);
 static void waitForGpu(void);
+static void changesStep(void);
+static bool gpuResting = false; // a picture has been begun, and nothing is drawn in it yet
 static void movingDraw(const C3D_Mtx* mapMvp);
 static void lampsForSquare(int chunk);
 static void lampsNone(void);
@@ -773,6 +775,10 @@ static void renderGame(bool sceneReady) {
 		poseAhead();
 	}
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	gpuResting = true;
+	if (settleStuck) mapSettle(true);
+	changesStep();
+	gpuResting = false;
 	shadowsStep();
 	applyPoolResets(); // beginning a frame waits for the GPU, so nothing is reading these now
 	if (sceneReady) airUpdate(targetX + mapShiftX, mapShiftY - targetZ);
@@ -785,6 +791,7 @@ static void renderGame(bool sceneReady) {
 
 // Returns once the GPU has finished, so memory it reads can safely change.
 static void waitForGpu(void) {
+	if (gpuResting) return;
 	C3D_FrameBegin(0);
 	C3D_FrameEnd(0);
 }
@@ -979,7 +986,10 @@ static void frameTick(double frameMs, bool* sceneReady) {
 	feedbackTick();
 	updateTip();
 	bool welcome = updateLogFrame(); // it has both screens
-	if (welcome || (quitOpen && gameOnBottom)) gspWaitForVBlank();
+	if (welcome || (quitOpen && gameOnBottom)) {
+		changesStep();
+		gspWaitForVBlank();
+	}
 	else renderGame(*sceneReady);
 	hudFrameMs = frameMs;
 	// Dragging and rotating ask for a redraw on every frame. Swapping this screen that often, on top of what

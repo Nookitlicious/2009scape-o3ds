@@ -11,6 +11,7 @@ static u32 headPixels[HEAD_SIZE * HEAD_SIZE];
 static long headVersion = 0;
 static bool headReady = false;
 static int headFrame, headDrawnFrame = -1, headSeq = -1;
+static int headFitted = -2; // the expression it was last fitted to the picture for
 static u32 headFrameAt;
 static bool headWanted = false; // the head has changed and the new one is not here yet
 
@@ -90,6 +91,7 @@ static void collectHead(void) {
 	headPose = malloc(sizeof(int32_t) * 3 * (size_t)(headBase->vertexCount + 1));
 	headReady = headPose != NULL;
 	headDrawnFrame = -1;
+	headFitted = -2;
 	headFrame = 0;
 	headFrameAt = (u32)nowMs();
 	headSeq = headWantedSeq();
@@ -119,6 +121,10 @@ static void poseHead(const SeqDef* seq) {
 	if (seq && headBones) {
 		AnimStep step = {seq, headFrame, headNext(seq), headGone};
 		anim_apply_between(headBones, vx, vy, vz, NULL, &step);
+	}
+	if (headFitted != headSeq) {
+		headFitted = headSeq;
+		head_fit(&headMesh, vx, vy, count); // only once, or it would grow and shrink as it speaks
 	}
 	memset(headPixels, 0, sizeof(headPixels));
 	head_draw(&headMesh, vx, vy, vz, count, headPixels, HEAD_SIZE);

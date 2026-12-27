@@ -209,13 +209,15 @@ static void resetChunk(int chunkX, int chunkY) {
 // ---- what the server has changed so far ----
 
 #define MAX_STANDING 1024
-#define STANDING_MS_A_FRAME 4 // for those out of sight. The last one may go over it
+#define CHANGES_MS_A_FRAME 6 // the last one may go over it
+#define STANDING_MS_A_FRAME 4 // for those out of sight
 
 typedef struct {
 	int id;       // or -1 if the place was emptied
 	u16 x, y;     // in the world
 	u8 plane, shape, rotation;
 	bool waiting; // not yet done to the map on screen
+	bool doubted; // the server is telling anew what has changed there, and has not come to this one
 } StandingChange;
 
 static StandingChange standing[MAX_STANDING];
@@ -223,6 +225,8 @@ static int standingCount = 0;
 static bool standingWaits = false; // any of them may be waiting
 static long standingLost = 0;
 static bool changesIdle = false; // the GPU has been waited for in this frame
+static long changesSince = 0; // when this frame began with them
+static long changesKept = 0; // that the server told again, and that were there already
 
 static void changesHold(void) {
 	if (!changesIdle) waitForGpu();
@@ -252,7 +256,7 @@ static void changesLeave(void) {
 			continue;
 		}
 		int x = (s.x >> 3) - (mapZoneX - 6), y = (s.y >> 3) - (mapZoneY - 6);
-		if (!mapLoaded || s.waiting || x < 0 || y < 0 || x >= WORLD_ZONES || y >= WORLD_ZONES || chunk == (x << 8 | y)) continue;
+		if (!mapLoaded || x < 0 || y < 0 || x >= WORLD_ZONES || y >= WORLD_ZONES || chunk == (x << 8 | y)) continue;
 		chunk = x << 8 | y;
 		changesHold();
 		resetChunk(x * 8, y * 8);
@@ -260,32 +264,71 @@ static void changesLeave(void) {
 	standingCount = kept;
 }
 
+static StandingChange* standingAt(int x, int y, int plane, int layer) {
+	for (int i = 0; i < standingCount; i++) {
+		StandingChange* s = &standing[i];
+		if (s->x == x && s->y == y && s->plane == plane && SHAPE_LAYERS[s->shape] == layer) return s;
+	}
+	return NULL;
+}
+
+// Returns NULL if it is known already, and nothing has to be done.
 static StandingChange* changeRemember(const NetLocChange* c) {
-	int x = (net.zoneX - 6) * 8 + c->x, y = (net.zoneY - 6) * 8 + c->y, at = 0;
-	while (at < standingCount && !(standing[at].x == x && standing[at].y == y && standing[at].plane == c->plane && SHAPE_LAYERS[standing[at].shape] == SHAPE_LAYERS[c->shape])) at++;
+	int x = (net.zoneX - 6) * 8 + c->x, y = (net.zoneY - 6) * 8 + c->y, id = c->kind == NET_CHANGE_ADD ? c->id : -1;
+	StandingChange* known = standingAt(x, y, c->plane, SHAPE_LAYERS[c->shape]);
+	if (known && known->doubted && known->id == id && (id == -1 || (known->shape == c->shape && known->rotation == c->rotation))) {
+		known->doubted = false;
+		changesKept++;
+		return NULL;
+	}
+	int at = known ? (int)(known - standing) : standingCount;
 	if (at == MAX_STANDING) { // the oldest has to go
 		memmove(standing, standing + 1, sizeof(standing) - sizeof(standing[0]));
 		standingCount = --at;
 		standingLost++;
 	}
 	if (at == standingCount) standingCount++;
-	standing[at] = (StandingChange){c->kind == NET_CHANGE_ADD ? c->id : -1, (u16)x, (u16)y, c->plane, c->shape, c->rotation, true};
+	standing[at] = (StandingChange){id, (u16)x, (u16)y, c->plane, c->shape, c->rotation, true, false};
 	return &standing[at];
 }
 
-static void changesReset(int chunkX, int chunkY) {
-	int x = (net.zoneX - 6) * 8 + chunkX, y = (net.zoneY - 6) * 8 + chunkY, kept = 0;
-	for (int i = 0; i < standingCount; i++) if (standing[i].x < x || standing[i].x >= x + 8 || standing[i].y < y || standing[i].y >= y + 8) standing[kept++] = standing[i];
-	standingCount = kept;
+// The server is about to tell again what has changed in a chunk. Most of it is usually what is known already, and that is not
+// taken down only to be put up again. What it does not come back to goes in changesDoubted. Returns false if nothing was known.
+static bool changesReset(int chunkX, int chunkY) {
+	int x = (net.zoneX - 6) * 8 + chunkX, y = (net.zoneY - 6) * 8 + chunkY;
+	bool any = false;
+	for (int i = 0; i < standingCount; i++)
+		if (standing[i].x >= x && standing[i].x < x + 8 && standing[i].y >= y && standing[i].y < y + 8) any = standing[i].doubted = true;
+	return any;
+}
+
+// What the server did not tell again is gone. Only a whole chunk can go back to the way the map files have it, so the others
+// in it are then done anew.
+static void changesDoubted(void) {
+	for (int i = 0; i < standingCount; i++) {
+		if (!standing[i].doubted) continue;
+		int chunkX = standing[i].x >> 3, chunkY = standing[i].y >> 3, kept = 0, x = chunkX - (mapZoneX - 6), y = chunkY - (mapZoneY - 6);
+		if (x >= 0 && y >= 0 && x < WORLD_ZONES && y < WORLD_ZONES) {
+			changesHold();
+			resetChunk(x * 8, y * 8);
+		}
+		for (int k = 0; k < standingCount; k++) {
+			StandingChange s = standing[k];
+			if (s.x >> 3 == chunkX && s.y >> 3 == chunkY) {
+				if (s.doubted) continue;
+				s.waiting = standingWaits = true;
+			}
+			standing[kept++] = s;
+		}
+		standingCount = kept;
+		i = -1;
+	}
 }
 
 // Does one to the map on screen, if there is a map at that place.
 static void changeShow(StandingChange* s) {
 	int x = s->x - (mapZoneX - 6) * 8, y = s->y - (mapZoneY - 6) * 8;
-	if (x < keptMinX || y < keptMinY || x > keptMaxX || y > keptMaxY) {
-		standingWaits = true;
-		return;
-	}
+	if (x < keptMinX || y < keptMinY || x > keptMaxX || y > keptMaxY) return; // it waits for the next map
 	s->waiting = false;
 	int level = actualLevel(s->plane, x, y);
 	if (level >= SCENE_LEVELS) return;
@@ -295,22 +338,19 @@ static void changeShow(StandingChange* s) {
 	panelDirty = true;
 }
 
-// All that can be seen at once, and the rest a few at a time.
+// What can be seen comes first, and the rest after it. A few at a time, since each is made from its models.
 static void changesCatchUp(void) {
 	if (!standingWaits) return;
 	standingWaits = false;
-	long since = nowMs();
 	int hereX = net_world_x(&net), hereY = net_world_y(&net), near = RADII[radiusIndex] + 4;
 	for (int pass = 0; pass < 2; pass++)
 		for (int i = 0; i < standingCount; i++) {
 			StandingChange* s = &standing[i];
 			if (!s->waiting) continue;
-			if (abs(s->x - hereX) > near || abs(s->y - hereY) > near) {
-				if (pass == 0) continue;
-				if (nowMs() - since >= STANDING_MS_A_FRAME) {
-					standingWaits = true;
-					return;
-				}
+			if (pass == 0 && (abs(s->x - hereX) > near || abs(s->y - hereY) > near)) continue;
+			if (nowMs() - changesSince >= (pass ? STANDING_MS_A_FRAME : CHANGES_MS_A_FRAME)) {
+				standingWaits = true;
+				return;
 			}
 			changeShow(s);
 		}
@@ -327,12 +367,14 @@ static bool changesNoMemory(void) {
 static void applyChanges(void) {
 	NetLocChange c;
 	changesIdle = false;
+	changesSince = nowMs();
+	scene.keepModels = 1; // the same few are asked for again and again
 	while (net_next_change(&net, &c)) {
 		if (c.x >= SCENE_SIZE || c.y >= SCENE_SIZE || c.shape > 22) continue;
 		int x = c.x + mapShiftX, y = c.y + mapShiftY;
 		bool here = x >= keptMinX && y >= keptMinY && x <= keptMaxX && y <= keptMaxY;
 		if (c.kind == NET_CHANGE_RESET) {
-			changesReset(c.x, c.y);
+			if (changesReset(c.x, c.y) || !standingLost) continue;
 			changesHold();
 			resetChunk(x, y);
 			continue;
@@ -340,12 +382,18 @@ static void applyChanges(void) {
 		if (c.kind == NET_CHANGE_ANIM) {
 			int level = here ? actualLevel(c.plane, x, y) : SCENE_LEVELS;
 			if (level >= SCENE_LEVELS) continue;
+			StandingChange* s = standingAt((net.zoneX - 6) * 8 + c.x, (net.zoneY - 6) * 8 + c.y, c.plane, SHAPE_LAYERS[c.shape]);
+			if (s && s->waiting) changeShow(s); // or there would be nothing to move
 			changesHold();
 			movingOnce(c.id, level, x, y, SHAPE_LAYERS[c.shape], c.shape, c.rotation);
 			continue;
 		}
-		changeShow(changeRemember(&c));
+		StandingChange* s = changeRemember(&c);
 		changesApplied++;
+		if (!s) continue;
+		if (nowMs() - changesSince < CHANGES_MS_A_FRAME) changeShow(s);
+		else standingWaits = true;
 	}
+	changesDoubted();
 	changesCatchUp();
 }

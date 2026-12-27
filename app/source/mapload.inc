@@ -1,19 +1,22 @@
 // Builds the map. Long before the player gets to the edge of it, the next one is built on another processor core while the
 // old one stays on screen, and the two change places in one frame. Both share the mesh pool: the old map is first trimmed to what can
-// be seen near the player and packed at the start, and the new one is built behind it.
+// be seen near the player and packed at the start, a little in each frame, and the new one is built behind it.
 //
 // The server only names a new area when some 24 tiles are left, and a player can run that far while a map is built. So the
 // game does not wait for it: a map is made where the player is going, and need not have its middle where the server's area
 // has it. The server's coordinates are used for everything but the map itself, which is drawn with an offset.
 
 #define MAP_THREAD_STACK (64 * 1024)
-#define MAP_EARLY 30       // tiles past the view distance that must be left ahead, or the next map is begun. A run covers 27 in 8 s
+#define MAP_EARLY 33       // tiles past the view distance that must be left ahead of someone who runs, at most, or the next map is begun
+#define MAP_EARLY_WALK 20  // the same for someone who walks, with some to spare in case they start to run
+#define MAP_ASIDE 20       // and to the sides of someone on the move
 #define MAP_GAIN 8         // a new map must reach this much further, or it is not worth making
-#define MAP_STILL 24       // the same for the other sides, since the player may turn that way next
+#define MAP_STILL 24       // the same all round someone who stands still, since they may go any way next
 #define MAP_COVER 2        // what there must be behind someone who is going the other way
 #define MAP_RUN_MS 300     // for one tile
 #define MAP_ROOM_ALWAYS_ENOUGH (34u * 1024 * 1024) // the largest map in the game is 33.4 MB
-#define MAP_SETTLE_BYTES (768u * 1024) // of a new map that move down in one frame
+#define MAP_SETTLE_BYTES (768u * 1024) // of a map that move down in one frame
+#define MAP_RESTING_BYTES (384u * 1024) // and while the GPU waits for it
 #define MAP_HEAP_BUSY (17u * 1024 * 1024) // the builder needs up to 35 MB of the 56, holes included, so above this animations are dropped first
 
 typedef struct {
@@ -34,6 +37,8 @@ typedef struct {
 	int32_t keys[NET_MAX_REGIONS][4];
 	int32_t pieces[SCENE_LEVELS][WORLD_ZONES][WORLD_ZONES];
 	bool useKeys, inPieces;
+	bool behind; // the old map is still there, and it gets the rest of the pool once that is out of the way
+	bool askedMore;
 	bool asked; // the server has named a new area, so there must be a map soon
 	u8* pool;
 	size_t poolSize;
@@ -62,15 +67,21 @@ static bool mapTight = false;   // the last one had no room, so more of the old 
 static long mapDoneAt = 0;      // when the one being built was finished, if it was not needed at once
 #define MAP_HOLD_MS 10000       // then it is kept for this long, in case the player goes on that way
 static bool mapTightest = false; // no more could be cut from the old map for the one being built
+static volatile int mapRoomAsked = 0; // the builder needs room, or more of it, and may wait: 1 until it has it
+static bool changesDue = false; // the server's changes are to be done in this frame
+static bool mapRoomComes = false; // all that may be cut for that was, and it is only left to move the rest out of the way
+static int mapBuiltForX = 0, mapBuiltForY = 0; // the way the player went when the one being built was begun
 static bool mapTurned = false;  // the build going on was already begun again once
 static bool settling = false;   // the map on screen is being moved to the start of the pool
 static u32 settleChunk;
 static size_t settleUsed;
+static bool settleStuck = false; // the next chunk can only be moved while the GPU rests
 static bool mapTestFail = false; // for the self-test: the next build says it ran out of room
 static long mapStartedAt = 0, mapTrimMs = 0, mapFrameMaxAt = 0;
 static long mapUsualMs = 8000; // what the last map took, for a guess at the next
 static u32 mapPausedAt = 0; // when the last loading pause ended
 #define MAP_ARRIVE_MS 3000 // the characters of a new place are loaded first, unless the player is off already
+static long mapRooms = 0; // how often a builder was given more room
 static long mapSwaps = 0, mapPauses = 0, mapCancels = 0, mapNoRoom = 0;
 static double mapFrameMax = 0, mapFrameSum = 0;
 static long mapFrames = 0;
@@ -141,9 +152,12 @@ static void cacheLockHook(int lock) {
 }
 
 // Everything is set aside once at the start, so a build never has to find large blocks in a broken-up heap.
+static int mapMoreRoom(Mesh* m);
+
 static bool mapLoadInit(void) {
 	LightLock_Init(&cacheLock);
 	js5_lock_hook = cacheLockHook;
+	mesh_room_hook = mapMoreRoom;
 	scene_varbit_hook = cs2_varbit_in;
 	mapJob = calloc(1, sizeof(MapJob));
 	pickList = malloc(sizeof(PickObject) * MAX_PICK_OBJECTS);
@@ -156,6 +170,16 @@ static bool mapLoadInit(void) {
 static int loadingStep = 0;
 static bool loadingMap = false; // the player waits for this one, with nothing else to look at
 static long loadingClock(void);
+
+// On the thread that builds. Returns false if the map is not wanted any more.
+static bool mapRoomWait(void) {
+	while (mapRoomAsked == 1) {
+		if (world.cancel) return false;
+		svcSleepThread(2 * 1000000LL);
+	}
+	__dmb();
+	return true;
+}
 
 // Runs on either core. It touches nothing the game is using: only the job, the cache behind its lock, and free pool.
 static void mapJobRun(MapJob* job) {
@@ -178,7 +202,8 @@ static void mapJobRun(MapJob* job) {
 		minimap_build(&job->minimap, &job->scene);
 		long t2 = nowMs();
 		if (loadingMap) loadingTo("Building the scenery", NULL, 90);
-		job->rc = mesh_build(&job->mesh, &job->scene, world.palette, job->pool, job->poolSize);
+		if (job->behind && !mapRoomWait()) job->rc = WORLD_CANCELLED; // it has no part of the pool, and must not write to it
+		else job->rc = mesh_build(&job->mesh, &job->scene, world.palette, job->pool, job->poolSize);
 		moving_free(&job->moving);
 		if (job->rc == 0) {
 			roof_build(job->roof, &job->scene);
@@ -207,6 +232,17 @@ static void mapLog(const MapJob* job) {
 	char how[24] = "built";
 	if (job->rc) snprintf(how, sizeof(how), "FAILED %d", job->rc);
 	logLine("map %d,%d%s: %s, %ld ms, %.1f MB, heap %ld KB", job->zoneX, job->zoneY, job->inPieces ? " (private)" : "", how, job->totalMs, job->mesh.poolUsed / 1048576.0, job->heapKb);
+}
+
+// The builder has filled what was left of the pool. Rather than give up, it waits while the game cuts more from the old map.
+static int mapMoreRoom(Mesh* m) {
+	if (!mapJob->behind || mapJob->askedMore) return 0;
+	mapJob->askedMore = true;
+	__dmb();
+	mapRoomAsked = 1;
+	if (!mapRoomWait()) return 0;
+	mesh_move_down(m, mapJob->pool);
+	return 1;
 }
 
 static void mapThreadMain(void* arg) {
@@ -365,7 +401,7 @@ static void mapInstall(int zoneX, int zoneY) {
 	keptMaxX = keptMaxY = SCENE_SIZE - 1;
 	mapLoaded = true;
 	mapFullSize = mesh.poolUsed;
-	mapTight = mapTurned = false;
+	mapTight = mapTurned = settleStuck = false;
 	settling = mesh.pool != meshPool;
 	settleChunk = 0;
 	settleUsed = 0;
@@ -386,12 +422,13 @@ static bool loadZone(int zoneX, int zoneY, const int32_t (*keys)[4], int keyCoun
 	const bool nothingYet = !mapLoaded || !mapVisible();
 	waitForGpu(); // the old map is about to be overwritten, and the last frame may still be drawing it
 	chunkCount = 0;
-	mapLoaded = settling = false;
+	mapLoaded = settling = settleStuck = mapRoomComes = false;
 	resetChanges(); // these belong to the old map
 	movingClear();
 	statesInstall(NULL, 0);
 	mapShiftX = mapShiftY = 0;
 	mapJobSet(zoneX, zoneY, keys, keyCount, pieces);
+	mapJob->behind = false;
 	mapJob->pool = meshPool;
 	mapJob->poolSize = meshPoolSize;
 	loadingStep = 0;
@@ -468,6 +505,7 @@ static bool mapSameLand(void) {
 #define WAY_DETOUR_MS 6000
 #define WAY_LEAST 3 // tiles in the 2.4 s these cover. Someone walking does 4
 static int wayX = 0, wayY = 0;
+static bool wayFast = false; // faster than anyone walks
 
 static void wayUpdate(void) {
 	static int x[WAY_POINTS], y[WAY_POINTS], count = 0;
@@ -482,6 +520,7 @@ static void wayUpdate(void) {
 	y[0] = nowY;
 	if (count < WAY_POINTS) count++;
 	int dx = nowX - x[count - 1], dy = nowY - y[count - 1];
+	wayFast = (abs(dx) > abs(dy) ? abs(dx) : abs(dy)) > count; // walking is one for each of the times between
 	static u32 sinceX = 0, sinceY = 0;
 	int goingX = dx >= WAY_LEAST ? 1 : dx <= -WAY_LEAST ? -1 : 0, goingY = dy >= WAY_LEAST ? 1 : dy <= -WAY_LEAST ? -1 : 0;
 	if (goingX) sinceX = since;
@@ -491,9 +530,22 @@ static void wayUpdate(void) {
 	if (goingY || !goingX || since - sinceY > WAY_DETOUR_MS) wayY = goingY;
 }
 
+// Whether the player would run if they went on now.
+static bool mapRunning(void) {
+	return wayFast || (runMode && net.runEnergy > 0);
+}
+
 // How far the map must reach beyond the player on one side. ahead is 1 on the side they are going to.
 static int mapNeeded(int ahead) {
-	return RADII[radiusIndex] + (ahead > 0 ? MAP_EARLY : ahead < 0 ? MAP_COVER : MAP_STILL);
+	int past = ahead < 0 ? MAP_COVER : wayX || wayY ? MAP_ASIDE : MAP_STILL;
+	if (ahead > 0) {
+		// What they cover while a map is built and room is made for it, and a little more.
+		bool runs = mapRunning();
+		int most = runs ? MAP_EARLY : MAP_EARLY_WALK;
+		past = ((int)(mapUsualMs < 6000 ? 6000 : mapUsualMs) + 1500) / (runs ? MAP_RUN_MS : 2 * MAP_RUN_MS) + (runs ? 2 : 6);
+		if (past > most) past = most;
+	}
+	return RADII[radiusIndex] + past;
 }
 
 static bool mapReaches(int x, int y, int minX, int minY, int maxX, int maxY, int goingX, int goingY) {
@@ -506,22 +558,35 @@ static bool mapHasPlayer(void) {
 	return mapLoaded && x >= keptMinX && y >= keptMinY && x <= keptMaxX && y <= keptMaxY;
 }
 
-// The new map stands behind the old one in the pool. It moves to the start a little at a time, so that the next can be
-// built behind it without a pause.
-static void mapSettle(bool all) {
+// Moves the map on screen to the start of the pool a little at a time, so that the next can be built behind it without a pause.
+// The GPU may still be drawing the last picture from it. So a chunk only goes where nothing has been since that picture was
+// begun, and one with too little room below it for that waits until the GPU rests.
+static void mapSettle(bool resting) {
 	if (!settling) return;
-	waitForGpu();
-	size_t from = settleUsed;
-	while (settleChunk < mesh.chunkCount && (all || settleUsed - from < MAP_SETTLE_BYTES)) {
+	const size_t most = resting ? MAP_RESTING_BYTES : MAP_SETTLE_BYTES;
+	const u8* lowest = NULL; // where the first one moved now was
+	size_t moved = 0;
+	settleStuck = false;
+	while (settleChunk < mesh.chunkCount && moved < most) {
 		MeshChunk* m = &mesh.chunks[settleChunk];
+		u8* to = meshPool + settleUsed;
+		if (to != m->vertices) {
+			size_t size = mesh_chunk_size(m);
+			if (!lowest) lowest = m->vertices;
+			if (!resting && to + size > lowest) {
+				settleStuck = moved == 0;
+				break;
+			}
+			moved += size;
+		}
 		Chunk* c = &chunks[settleChunk++];
-		settleUsed += mesh_move_chunk(m, meshPool + settleUsed);
+		settleUsed += mesh_move_chunk(m, to);
 		c->verts = m->vertices;
 		c->indices = m->indices;
 		c->runs = m->runs;
 		c->boxes = m->boxes;
 	}
-	GSPGPU_FlushDataCache(meshPool + from, (u32)(settleUsed - from));
+	// The end of the next picture sends all of it to memory.
 	if (settleChunk < mesh.chunkCount) {
 		meshHashNone();
 		return;
@@ -532,27 +597,25 @@ static void mapSettle(bool all) {
 	meshHashLater();
 }
 
-// Makes room for the next map. All of the old one stays if that seems to leave enough, and otherwise as much as may.
-static void mapMakeRoom(void) {
-	mapSettle(true);
-	mapTightest = false;
-	static const struct { int ahead, aside, behind; } KEEP[] = {{28, 28, 28}, {32, 18, 16}, {32, 8, 6}}; // tiles past the view distance
-	size_t need = mapFullSize + mapFullSize / 4 + 4 * 1024 * 1024; // the next may be more crowded
-	if (mapTight || need > MAP_ROOM_ALWAYS_ENOUGH) need = MAP_ROOM_ALWAYS_ENOUGH;
-	if (meshPoolSize - mesh.poolUsed >= need) return;
+// Tiles past the view distance that are kept of the old map, from the most to the least, and all round someone who stands still.
+// The last is for when the new map is half done, and the old one will not be needed for much longer.
+static const struct { int ahead, aside, behind, still; } MAP_KEEP[] = {{28, 28, 28, 28}, {32, 18, 16, 18}, {32, 8, 6, 14}, {20, 8, 6, 8}};
+#define MAP_KEEPS 4
+
+// Cuts from the map on screen what is not needed to leave this much room, as far as may. What is left is then packed.
+static void mapCut(size_t need, bool halfDone) {
 	int x = net.localX + mapShiftX, y = net.localY + mapShiftY, view = RADII[radiusIndex], minX = 0, minY = 0, maxX = 0, maxY = 0;
-	for (int i = 0; i < 3; i++) {
-		int ahead = view + KEEP[i].ahead, aside = view + KEEP[i].aside, behind = view + KEEP[i].behind;
-		mapTightest = i == 2;
-		if (!wayX && !wayY && i == 2) aside = view + 14;
+	const int tries = halfDone ? MAP_KEEPS : MAP_KEEPS - 1;
+	for (int i = 0; i < tries; i++) {
+		int ahead = view + MAP_KEEP[i].ahead, aside = view + (wayX || wayY ? MAP_KEEP[i].aside : MAP_KEEP[i].still), behind = view + MAP_KEEP[i].behind;
+		mapTightest = i == tries - 1;
 		minX = x - (wayX < 0 ? ahead : wayX > 0 ? behind : aside);
 		maxX = x + (wayX > 0 ? ahead : wayX < 0 ? behind : aside);
 		minY = y - (wayY < 0 ? ahead : wayY > 0 ? behind : aside);
 		maxY = y + (wayY > 0 ? ahead : wayY < 0 ? behind : aside);
 		if (meshPoolSize - mesh_trimmed_size(&mesh, minX, minY, maxX, maxY) >= need) break;
 	}
-	mesh_trim(&mesh, meshPool, minX, minY, maxX, maxY);
-	GSPGPU_FlushDataCache(meshPool, mesh.poolUsed);
+	mesh_drop(&mesh, minX, minY, maxX, maxY);
 	if (minX > keptMinX) keptMinX = minX;
 	if (minY > keptMinY) keptMinY = minY;
 	if (maxX < keptMaxX) keptMaxX = maxX;
@@ -561,10 +624,39 @@ static void mapMakeRoom(void) {
 	forgetHidden(); // what was hidden stays blank, but its place in the list has moved
 	mapListChunks();
 	shadowsListObjects();
-	meshHashLater();
+	meshHashNone();
+	settling = true;
+	settleChunk = 0;
+	settleUsed = 0;
 }
 
-// Starts building the map around a zone behind the old map. Without keys, the ones known so far are used. Returns false
+// Makes room for the next map. All of the old one stays if that seems to leave enough, and otherwise as much as may.
+static void mapMakeRoom(void) {
+	size_t need = mapFullSize + mapFullSize / 4 + 4 * 1024 * 1024; // the next may be more crowded
+	if (mapTight || need > MAP_ROOM_ALWAYS_ENOUGH) need = MAP_ROOM_ALWAYS_ENOUGH;
+	mapTightest = false;
+	if (meshPoolSize - mesh.poolUsed < need) mapCut(need, false);
+}
+
+// Called every frame, before anything of the old map is moved in it. Gives the builder its part of the pool.
+static void mapGiveRoom(void) {
+	if (!mapThread || mapRoomAsked != 1 || mapDropping) return;
+	if (!mapRoomComes) { // it has filled what it got
+		mapCut(MAP_ROOM_ALWAYS_ENOUGH, true);
+		mapRoomComes = true;
+		mapRooms++;
+	}
+	if (settling) return;
+	// The picture the GPU is on was begun after the last chunk was moved, so nothing reads the rest any more.
+	mapRoomComes = false;
+	mapJob->pool = meshPool + mesh.poolUsed;
+	mapJob->poolSize = meshPoolSize - mesh.poolUsed;
+	__dmb();
+	mapRoomAsked = 0;
+}
+
+// Starts building the map around a zone behind the old map. Moving that out of the way goes on meanwhile, since the pool is
+// only needed for the last half of the work. Without keys, the ones known so far are used. Returns false
 // if no thread could be had, and then the map must be loaded the slow way.
 static bool mapBegin(int zoneX, int zoneY, const int32_t (*keys)[4], int keyCount, MapPieces pieces) {
 	struct mallinfo info = mallinfo();
@@ -576,15 +668,17 @@ static bool mapBegin(int zoneX, int zoneY, const int32_t (*keys)[4], int keyCoun
 		snprintf(line, sizeof(line), "map begins %d,%d from %d,%d at %d,%d way=%d,%d left=%d,%d,%d,%d asked=%d", zoneX, zoneY, mapZoneX, mapZoneY, net_world_x(&net), net_world_y(&net), wayX, wayY, x - keptMinX, keptMaxX - x, y - keptMinY, keptMaxY - y, mapAsked);
 		testLog(line);
 	}
-	waitForGpu(); // the old map is about to move
 	mapMakeRoom();
-	size_t end = mesh.poolUsed;
 	mapTrimMs = nowMs() - mapStartedAt;
+	mapRoomAsked = 1;
+	mapRoomComes = true;
 	mapJobSet(zoneX, zoneY, keys, keyCount, pieces);
 	mapJob->asked = mapAsked;
 	mapDoneAt = 0;
-	mapJob->pool = meshPool + end;
-	mapJob->poolSize = meshPoolSize - end;
+	mapBuiltForX = wayX;
+	mapBuiltForY = wayY;
+	mapJob->behind = true;
+	mapJob->askedMore = false;
 	mapFrameMax = mapFrameSum = 0;
 	cacheWaitMax = 0;
 	mapFrames = 0;
@@ -618,10 +712,19 @@ static void mapCompare(int* now, int* then) {
 
 // Whether the map being built should be finished, for a player who goes on running the way they do now, rather than begun again
 // further that way. What counts is how near they would come to where the land ends.
-static bool mapWorthFinishing(int now, int then) {
+static bool mapWorthFinishing(int now) {
 	int usual = mapUsualMs < 4000 ? 4000 : mapUsualMs > 9000 ? 9000 : (int)mapUsualMs, rest = usual - (int)(nowMs() - mapStartedAt);
 	int run = usual / MAP_RUN_MS, left = rest > 0 ? rest / MAP_RUN_MS : 0;
-	int kept = now - left < then - left - run ? now - left : then - left - run; // before this one is there, and before the one after it is
+	int kept = now - left; // before this one is there
+	// And before the one after it is. A way that only came up since is as likely to be a step round something, so it counts half.
+	if (wayX) {
+		int jobX = net_world_x(&net) - (mapJob->zoneX - 6) * 8, reach = (wayX < 0 ? jobX : SCENE_SIZE - 1 - jobX) - (left + run) / (mapBuiltForX || !wayY ? 1 : 2);
+		if (reach < kept) kept = reach;
+	}
+	if (wayY) {
+		int jobY = net_world_y(&net) - (mapJob->zoneY - 6) * 8, reach = (wayY < 0 ? jobY : SCENE_SIZE - 1 - jobY) - (left + run) / (mapBuiltForY || !wayX ? 1 : 2);
+		if (reach < kept) kept = reach;
+	}
 	return kept >= RADII[radiusIndex] || kept >= now - run;
 }
 
@@ -653,10 +756,8 @@ static bool mapEnterArea(void) {
 static bool mapLookAhead(void) {
 	wayUpdate();
 	if (!mapLoaded) return true;
-	if (settling) {
-		mapSettle(false);
-		return true;
-	}
+	mapGiveRoom();
+	mapSettle(false);
 	if (mapInPieces || net.inPieces || net.zoneX != coordZoneX || net.zoneY != coordZoneY) return true;
 	if (mapDropping) return true;
 	if (mapThread) {
@@ -665,7 +766,7 @@ static bool mapLookAhead(void) {
 		bool still = !wayX && !wayY;
 		if (mapJob->done) { // it is waiting to see where the player goes, since the present map is better so far
 			if (mapJob->rc != 0 || then >= now || (u32)nowMs() - (u32)mapDoneAt < (still ? MAP_HOLD_MS : 0)) return true;
-		} else if (still || (then >= now && (mapTurned || mapWorthFinishing(now, then)))) {
+		} else if (still || (then >= now && (mapTurned || mapWorthFinishing(now)))) {
 			return true;
 		}
 		mapDrop(); // it is for where the player was going before
@@ -680,7 +781,7 @@ static bool mapLookAhead(void) {
 	if (mapRefusedAt == net.rebuilds && !mapAsked) return true;
 	if (!wayX && !wayY && !mapAsked && (u32)nowMs() - mapPausedAt < MAP_ARRIVE_MS) return true;
 	// Its middle is ahead of the player, as far as leaves enough behind them.
-	int hereX = net.zoneX - 6 + (net.localX >> 3), hereY = net.zoneY - 6 + (net.localY >> 3), step = RADII[radiusIndex] > 20 ? 2 : 3;
+	int hereX = net.zoneX - 6 + (net.localX >> 3), hereY = net.zoneY - 6 + (net.localY >> 3), step = RADII[radiusIndex] > 25 || (RADII[radiusIndex] > 20 && !mapRunning()) ? 2 : 3;
 	while (step > 0 && !world_can_read(&world, hereX + wayX * step, hereY + wayY * step)) step--;
 	int zoneX = hereX + wayX * step, zoneY = hereY + wayY * step;
 	if (!world_can_read(&world, zoneX, zoneY)) { // only the server knows how to read what is here
@@ -756,10 +857,10 @@ static int mapFinishBackground(bool hold) {
 	mapAsked = false;
 	meshHashLater();
 	mapSwaps++;
-	char name[32], how[208];
+	char name[32], how[224];
 	snprintf(name, sizeof(name), "zone_%d_%d", mapZoneX, mapZoneY);
-	snprintf(how, sizeof(how), "background core=%d shift=%d,%d left=%d waited_ms=%ld trim_ms=%ld swap_ms=%ld kept_mb=%.1f frames=%ld frame_avg=%.1f frame_max=%.1f at_ms=%ld cache_wait_ms=%ld",
-		mapJob->core, mapShiftX, mapShiftY, left, nowMs() - mapStartedAt, mapTrimMs, nowMs() - t0, kept, mapFrames, mapFrameSum / mapFrames, mapFrameMax, mapFrameMaxAt, cacheWaitMax);
+	snprintf(how, sizeof(how), "background core=%d shift=%d,%d left=%d waited_ms=%ld trim_ms=%ld swap_ms=%ld kept_mb=%.1f rooms=%ld frames=%ld frame_avg=%.1f frame_max=%.1f at_ms=%ld cache_wait_ms=%ld",
+		mapJob->core, mapShiftX, mapShiftY, left, nowMs() - mapStartedAt, mapTrimMs, nowMs() - t0, kept, mapRooms, mapFrames, mapFrameSum / mapFrames, mapFrameMax, mapFrameMaxAt, cacheWaitMax);
 	mapReport(name, how);
 	testLog(loadReport);
 	return 1;
@@ -769,7 +870,8 @@ static int mapFinishBackground(bool hold) {
 static void mapForget(void) {
 	mapCancel();
 	changesForget();
-	mapAsked = settling = false;
+	changesDue = false;
+	mapAsked = settling = settleStuck = mapRoomComes = false;
 	mapRefusedAt = -1;
 	mapLoaded = false;
 	mapShiftX = mapShiftY = 0;

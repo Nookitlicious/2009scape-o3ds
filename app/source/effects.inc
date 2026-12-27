@@ -317,6 +317,9 @@ static void resetEffects(void) {
 	memset(effects, 0, sizeof(effects));
 }
 
+// Some have a circle that lies on the ground, which would show through it. This is over what lies there as well.
+#define EFFECT_LIFT (2 * SCENE_GROUND_LIFT)
+
 static void drawPersonEffect(const NetNpc* n, bool clear, const C3D_Mtx* mvp, float limit) {
 	if (n->effectId == -1 || n->effectPoseKey != (EFFECT_KEY | (u64)n->effectId) || !n->placed || !n->hasModel) return;
 	const NpcModel* m = findNpcModel(n->effectPoseKey);
@@ -329,6 +332,7 @@ static void drawPersonEffect(const NetNpc* n, bool clear, const C3D_Mtx* mvp, fl
 		at = tilt;
 		at.rise = n->effectHeight;
 	}
+	at.height += EFFECT_LIFT;
 	drawModelPlaced(m, n->effectBlended ? n->effectBlended : n->effectPose ? n->effectPose : m->restPose, &at, mvp, limit);
 	effectDraws++;
 }
@@ -339,7 +343,7 @@ static void drawEffectsOnce(bool clear, const C3D_Mtx* mvp, float limit) {
 		if (!e->used || !e->ready || e->age < e->from.delay) continue;
 		const NpcModel* m = findNpcModel(EFFECT_KEY | (u64)e->from.id);
 		if (!m || (clear && !m->clear)) continue;
-		Placing at = {e->x - (net.zoneX - 6) * 8, e->y - (net.zoneY - 6) * 8, e->height, e->yaw, e->pitch, 0, 0};
+		Placing at = {e->x - (net.zoneX - 6) * 8, e->y - (net.zoneY - 6) * 8, e->height + (e->from.projectile ? 0 : EFFECT_LIFT), e->yaw, e->pitch, 0, 0};
 		drawModelPlaced(m, e->blended ? e->blended : e->pose ? e->pose : m->restPose, &at, mvp, limit);
 		effectDraws++;
 	}

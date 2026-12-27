@@ -284,10 +284,7 @@ static bool updateOnline(double frameMs, bool* sceneReady) {
 	if (arrived > 0) panelDirty = true;
 	if (arrived < 0) *sceneReady = loadFromServer();
 	if (*sceneReady && !mapLookAhead()) *sceneReady = loadFromServer();
-	if (*sceneReady && !changesNoMemory()) {
-		applyChanges();
-		statesUpdate();
-	}
+	changesDue = *sceneReady; // done in renderGame, where the GPU rests anyway
 	if (net.flagCleared) {
 		net.flagCleared = 0;
 		walkFlagX = walkFlagY = -1;

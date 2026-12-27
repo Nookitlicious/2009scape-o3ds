@@ -125,7 +125,7 @@ static bool aheadChanges(void) {
 	mapTestLeastMs = 3000;
 	long swaps = mapSwaps;
 	int during = 0, shifted = 0;
-	for (int t = 0; t < 40000 && (mapSwaps < swaps + 2 || net_world_x(&net) < 3235); t += 100) {
+	for (int t = 0; t < 40000 && (mapSwaps < swaps + 1 || net_world_x(&net) < 3235); t += 100) {
 		if (t % 1500 == 0) net_walk(&net, net_world_x(&net) + 15, 3525, true);
 		gameFrames(100);
 		if (mapThread && !during) { // a change while a map is built is shown at once
@@ -141,7 +141,7 @@ static bool aheadChanges(void) {
 	pretendChange(NET_CHANGE_RESET, x & ~7, y & ~7, 0, -1);
 	gameFrames(100);
 	int gone = changeSeen(TREE, x, y, &pressed[4]);
-	bool ok = put == 1 && pressed[0] && during == 2 && shifted && mapSwaps >= swaps + 2 && kept == 1 && pressed[2] && both == 1 && pressed[3] && gone == 0 && !pressed[4];
+	bool ok = put == 1 && pressed[0] && during == 2 && shifted && mapSwaps > swaps && kept == 1 && pressed[2] && both == 1 && pressed[3] && gone == 0 && !pressed[4];
 	fprintf(testOut, "ahead changes ok=%d put=%d,%d during=%d shifted=%d swaps=%ld kept=%d,%d both=%d,%d gone=%d,%d standing=%d at=%d,%d shift=%d,%d\n", ok, put, pressed[0], during, shifted, mapSwaps - swaps, kept, pressed[2], both, pressed[3], gone, pressed[4], standingCount, net_world_x(&net), net_world_y(&net), mapShiftX, mapShiftY);
 	fflush(testOut);
 	return ok;

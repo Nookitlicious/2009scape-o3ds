@@ -4666,6 +4666,8 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "gaps") == 0) ok = gapsTest();
 	if (strcmp(testFocus, "texture") == 0) ok = textureTest();
 	else if (strcmp(testFocus, "floor") == 0) ok = floorTest();
+	if (strcmp(testFocus, "drill") == 0) ok = drillTest();
+	if (strcmp(testFocus, "circles") == 0) ok = circlesTest();
 	if (strcmp(testFocus, "shadow") == 0 || strcmp(testFocus, "walls") == 0) ok = shadowTest();
 	if (strcmp(testFocus, "pad") == 0) ok = padTest();
 	if (strcmp(testFocus, "box") == 0) ok = boxTest();

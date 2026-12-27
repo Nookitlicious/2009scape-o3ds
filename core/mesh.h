@@ -96,9 +96,19 @@ static inline int mesh_floor(const TerrainScene* t, int level, int x, int y) {
 
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize);
 
-// Keeps only the chunks touching a square of tiles and packs them together at pool, which must not be after the
-// mesh's present place. The list of placed objects is cut down with them.
-void mesh_trim(Mesh* mesh, uint8_t* pool, int minX, int minY, int maxX, int maxY);
+// Called by the thread that builds a mesh when its pool is full. It returns 1 once there is more, for which it may have
+// called mesh_move_down, or 0 if there is no more to be had. Without one, the build fails.
+extern int (*mesh_room_hook)(Mesh* mesh);
+
+// Moves a mesh whose last chunk is still being made to an earlier place. poolSize grows by as much.
+void mesh_move_down(Mesh* mesh, uint8_t* pool);
+
+// Forgets all but the chunks touching a square of tiles, and the placed objects of the others. The rest stays where it is in
+// the pool, with holes in between, until each chunk is moved.
+void mesh_drop(Mesh* mesh, int minX, int minY, int maxX, int maxY);
+
+// What one chunk takes in the pool.
+size_t mesh_chunk_size(const MeshChunk* chunk);
 
 // How much room that would leave in use.
 size_t mesh_trimmed_size(const Mesh* mesh, int minX, int minY, int maxX, int maxY);

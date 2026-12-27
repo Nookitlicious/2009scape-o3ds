@@ -101,6 +101,10 @@ static void shadowForget(int square) {
 }
 
 static void shadowsListObjects(void) {
+	if (shadowJob.on && !shadowJob.whole) { // it was half way through the old list
+		shadowJob.on = false;
+		shadowSquares[shadowJob.square].stale = true;
+	}
 	u32 at = 0;
 	for (int k = 0; k <= GROUND_SQUARES; k++) {
 		while (at < mesh.objectCount && mesh.chunks[mesh.objects[at].chunk].sector < (u32)k) at++;
