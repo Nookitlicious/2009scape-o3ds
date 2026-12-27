@@ -7,10 +7,14 @@
 !/NOTICE.md
 !/licenses/
 !/docs/
+!/.github/
+/.github/*
+!/.github/README.md
 /docs/*
 !/docs/*.png
 !/app/
 !/core/
+!/relay/
 
 /app/*
 !/app/Makefile
@@ -25,3 +29,8 @@
 !/core/*.c
 !/core/*.h
 !/core/*.inc
+
+/relay/*
+!/relay/*.js
+!/relay/*.mjs
+!/relay/README.md

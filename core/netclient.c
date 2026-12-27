@@ -484,8 +484,17 @@ static void enter_area(NetClient* c, int zoneX, int zoneY, int localX, int local
 	for (int i = 0; i < c->playerCount; i++) shift_entity(&c->players[i], shiftX, shiftY);
 	shift_entity(&c->self, shiftX, shiftY);
 	if (c->self.x != localX || c->self.y != localY) put_entity(&c->self, localX, localY, 0);
-	// The server sends the items of the new scene again.
-	c->groundCount = 0;
+	// Items on the ground move along too. The server only sends those of zones that were not in view before.
+	int kept = 0;
+	for (int i = 0; i < c->groundCount; i++) {
+		NetGround g = c->ground[i];
+		int x = g.x - shiftX, y = g.y - shiftY;
+		if (x < 0 || y < 0 || x >= 104 || y >= 104) continue;
+		g.x = (uint8_t)x;
+		g.y = (uint8_t)y;
+		c->ground[kept++] = g;
+	}
+	c->groundCount = kept;
 	c->groundVersion++;
 	c->rebuildPending = 1;
 	c->rebuilds++;

@@ -9,6 +9,13 @@ typedef struct {
 
 // The newest comes first, and is what the log opens on. Each has a page of its own.
 static const UpdateEntry UPDATES[] = {
+	{"1.3-beta: Smoother performance and app feedback.",
+		{"The game runs smoother. In Lumbridge, a New 3DS XL gets up to 40% more frames per second.",
+		 "New: App Feedback on the Settings tab. Report an issue or request a feature from inside the app, without a GitHub account.",
+		 "New: a Status Bar plugin with Wi-Fi strength, the time and your battery. Turn it on from the Plugins page.",
+		 "New: the app keeps a short log on the SD card, which helps to find the cause of crashes. It never has your name, password or chat.",
+		 "Fixed: items on the ground disappeared as you walked towards them."},
+		NULL},
 	{"1.2-beta: Plugins and key rebinding.",
 		{"New: a Plugins page on the Settings tab. Ground item names and prices, XP drops, a Slayer tracker, player names and more. "
 		 "They are all off until you turn them on.",

@@ -102,6 +102,7 @@ The client has its own versions of some of the plugins made for 2009scape on PC.
 | Quick Reply | Answers your last private message with X (or the button you choose), or with a button in the Chat tab |
 | Ground Items | Shows names and prices over items on the ground. You can tag or hide items |
 | Player Names | Shows names over the players near you |
+| Status Bar | Shows Wi-Fi strength, the time and your battery at the top of the game |
 
 Grand Exchange prices come from a list that 2009scape publishes. The app downloads it as it starts, at most once a day, and only while a plugin that can use it is on. After you turn one of those on for the first time, restart the game to see the prices.
 
@@ -109,7 +110,14 @@ The people who made the original plugins are named on each settings page and in 
 
 ## Feedback
 
-Found a bug or have a suggestion? Please post it on the [Issues page](https://github.com/deathbygin/2009scape-3ds/issues). For bugs, include your console model, what you were doing when it happened, and a photo if you can.
+Found a bug or have a suggestion? Press App Feedback on the Settings tab. Choose Report Issue or Request Feature, type it in and send it. It is posted on the [Issues page](https://github.com/deathbygin/2009scape-3ds/issues), where everyone can read it, and you don't need a GitHub account. This form is only for the 3DS app. For anything about 2009scape itself, go to [2009scape.org](https://2009scape.org).
+
+If you can't log in, or prefer to, post on the Issues page yourself. For bugs, include your console model, what you were doing when it happened, and a photo if you can. These files on the SD card help too:
+
+- `3ds/rs3ds/log.txt` is what the app did since you last opened it, and `log_before.txt` is the time before that. After a crash, send both. Reports from the app include the log unless you turn that off.
+- `luma/dumps/arm11/` has a file for each crash, if your custom firmware saves them. The newest one is the one to send.
+
+The log has the app version, the console model, memory use, connection errors and which parts of the map were loaded. It never has your name, password or chat, or the address of a private server.
 
 ## Licence
 

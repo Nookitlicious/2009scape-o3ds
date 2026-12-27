@@ -234,6 +234,7 @@ static bool goOnline(void) {
 	if (loginFailure == -7) loginFailure = -3;
 	if (loginFailure != 0) {
 		snprintf(statusLine, sizeof(statusLine), "Login failed: %.70s", net.error);
+		logLine("%s: %d, reply %d, %s", reconnecting ? "reconnect" : "login", loginFailure, net.reply, net.error);
 		if (net.sock > 0) net_close(&net);
 		return false;
 	}
@@ -256,6 +257,8 @@ static bool goOnline(void) {
 	loadFonts();
 	if (!reconnecting) audioEnterGame();
 	online = true;
+	logLine("%s, %s server, port %d", reconnecting ? "back in the game" : "logged in", strcasecmp(serverHost, SERVER_USUAL) == 0 ? "2009scape" : "other", serverPort);
+	logMemory("in the game");
 	return true;
 }
 
@@ -273,6 +276,7 @@ static void idleTick(bool touched) {
 static bool updateOnline(double frameMs, bool* sceneReady) {
 	if (net_poll(&net, nowMs()) != 0) {
 		snprintf(statusLine, sizeof(statusLine), "Disconnected: %.70s", net.error);
+		logLine("left the game: %s%s", net.error, logoutPressed ? " (Log Out was pressed)" : "");
 		online = false;
 		panelDirty = true;
 		return false;
@@ -372,7 +376,6 @@ static void drawPlayerMarker(void) {
 			out[11] = 255;
 		}
 	}
-	GSPGPU_FlushDataCache(v, MARKER_VERTS * VERT_SIZE);
 	C3D_CullFace(GPU_CULL_NONE);
 	C3D_BufInfo* buf = C3D_GetBufInfo();
 	BufInfo_Init(buf);
@@ -398,7 +401,6 @@ static void drawGameCursor(void) {
 		out[8] = out[9] = out[10] = shade;
 		out[11] = 255;
 	}
-	GSPGPU_FlushDataCache(v, CURSOR_VERTS * VERT_SIZE);
 	C3D_Mtx ortho;
 	Mtx_OrthoTilt(&ortho, 0.0f, 400.0f, 240.0f, 0.0f, -1.0f, 1.0f, true);
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uLoc_mvp, &ortho);

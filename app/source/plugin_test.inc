@@ -984,8 +984,91 @@ static bool plugSettings(void) {
 	return pages && slayer && xp && globe && lists && attack && worth && drop && reply && ground && names;
 }
 
+// Whether what the game has at the top is clear of the bar, or back in its place without it.
+static bool statusClear(int room) {
+	bool clear = orbY[0] == orbPlace((gameOnBottom ? 320 : 400) - ORB_W - 3, 3 + room) && barRoom() == room;
+	for (int i = 0; i < overlayPartCount; i++) if (overlayParts[i].h + room <= SCREEN_H && overlayParts[i].y < room) clear = false;
+	return clear;
+}
+
+static bool plugStatus(void) {
+	prefs[PREF_STATUS] = prefs[PREF_STATUS_CLOCK] = prefs[PREF_STATUS_BATTERY] = 0;
+	gameFrames(200);
+	bool off = !bar.shown && statusClear(0);
+	pluginsShow();
+	bool on = pluginPress(PREF_STATUS);
+	pluginShot(GFX_BOTTOM, "status_page");
+	on = settingsOpen(PREF_STATUS) && on;
+	pluginShot(GFX_BOTTOM, "status_set");
+	pluginsShut();
+	pluginsShut();
+	openTab(TAB_BAG);
+	gameFrames(300);
+	on = on && bar.shown && statusClear(BAR_H);
+	fprintf(testOut, "  status wifi=%d percent=%d steps=%d charging=%d verts=%d\n", bar.wifi, bar.percent, bar.steps, bar.charging, bar.verts);
+	pluginShot(GFX_TOP, "status_top");
+	memset(prefs, 0, sizeof(prefs)); // it is still on after a new start
+	prefsLoad();
+	bool kept = prefs[PREF_STATUS] == 1;
+	// Every kind of time, and every charge
+	char text[16];
+	static const struct { long at; const char *twelve, *whole; } TIMES[] = {{0, "12:00 AM", "00:00"}, {43200, "12:00 PM", "12:00"}, {46799, "12:59 PM", "12:59"}, {46800, "1:00 PM", "13:00"}, {86399, "11:59 PM", "23:59"}};
+	bool clock = true;
+	for (int i = 0; i < 5; i++) {
+		prefs[PREF_STATUS_CLOCK] = 0;
+		barClock(TIMES[i].at, text, sizeof(text));
+		clock = clock && strcmp(text, TIMES[i].twelve) == 0;
+		prefs[PREF_STATUS_CLOCK] = 1;
+		barClock(TIMES[i].at, text, sizeof(text));
+		clock = clock && strcmp(text, TIMES[i].whole) == 0;
+	}
+	prefs[PREF_STATUS_CLOCK] = 0;
+	bar.held = true;
+	int most = 0;
+	for (int wifi = 0; wifi <= 3; wifi++) for (int percent = -1; percent <= 100; percent++) {
+		bar.wifi = wifi;
+		bar.percent = percent;
+		bar.steps = percent < 0 ? wifi : -1;
+		gameFrames(1);
+		if (bar.verts > most) most = bar.verts;
+	}
+	// With everything else that can be up there
+	bar.wifi = 1, bar.percent = 14, bar.charging = false;
+	overCommand("setslayertask 1615 142", 1500);
+	prefs[PREF_SLAYER] = prefs[PREF_XP_DROPS] = prefs[PREF_XP_TOTAL] = prefs[PREF_GLOBES] = prefs[PREF_NAMES] = 1;
+	gameFrames(XP_SETTLE_MS + 500);
+	net_command(&net, "addxp 8 25");
+	net_command(&net, "addxp 18 3");
+	bool all = xpShot(GFX_TOP, 1, 80, "status_all") && slayerBox.shown && slayerBox.y == orbY[1] + ORB_H + ORB_GAP;
+	if (globesShown) all = all && globeSpot.top >= GLOBE_TOP + BAR_H;
+	prefs[PREF_SLAYER] = prefs[PREF_XP_DROPS] = prefs[PREF_XP_TOTAL] = prefs[PREF_GLOBES] = prefs[PREF_NAMES] = 0;
+	swapScreens();
+	bar.wifi = 2, bar.percent = 63, bar.charging = true;
+	prefs[PREF_STATUS_CLOCK] = 1;
+	pluginShot(GFX_BOTTOM, "status_bottom");
+	bool low = bar.shown && statusClear(BAR_H);
+	swapScreens();
+	prefs[PREF_STATUS_CLOCK] = 0;
+	bar.charging = false;
+	// What the server opens at the top moves too: the Wilderness, whose level is a picture of its own
+	bar.held = false;
+	overCommand("tele 3244 3530 0", 5000);
+	pluginShot(GFX_TOP, "status_wild");
+	int parts = overlayPartCount;
+	bool wild = parts > 0 && statusClear(BAR_H);
+	overHome();
+	pluginsShow();
+	bool back = pluginPress(PREF_STATUS) && !prefs[PREF_STATUS];
+	pluginsShut();
+	gameFrames(300);
+	fprintf(testOut, "  status back=%d shown=%d room=%d orb=%d parts=%d at=%d,%d\n", back, bar.shown, barRoom(), orbY[0], overlayPartCount, net_world_x(&net), net_world_y(&net));
+	back = back && !bar.shown && statusClear(0);
+	fprintf(testOut, "plug status off=%d on=%d kept=%d clock=%d all=%d low=%d wild=%d parts=%d back=%d most=%d of %d\n", off, on, kept, clock, all, low, wild, parts, back, most, BAR_VERTS);
+	return off && on && kept && clock && all && low && wild && back && most < BAR_VERTS;
+}
+
 static bool pluginTest(const char* name) {
-	static const struct { const char* name; bool (*run)(void); } TESTS[] = {{"slayer", plugSlayer}, {"xp", plugXp}, {"globes", plugGlobes}, {"clue", plugClue}, {"menu", plugMenu}, {"worth", plugWorth}, {"drop", plugDrop}, {"reply", plugReply}, {"ground", plugGround}, {"names", plugNames}, {"settings", plugSettings}};
+	static const struct { const char* name; bool (*run)(void); } TESTS[] = {{"slayer", plugSlayer}, {"xp", plugXp}, {"globes", plugGlobes}, {"clue", plugClue}, {"menu", plugMenu}, {"worth", plugWorth}, {"drop", plugDrop}, {"reply", plugReply}, {"ground", plugGround}, {"names", plugNames}, {"settings", plugSettings}, {"status", plugStatus}};
 	overHome();
 	if (gameOnBottom) swapScreens();
 	gameFrames(500);

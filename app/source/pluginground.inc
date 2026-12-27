@@ -259,7 +259,7 @@ static void putGroundNames(int width) {
 			top = taken[k].top - h;
 			k = -1;
 		}
-		if (top < 0 || cornerTaken(left + w, top, width) || top < y - h - 3 * line / 2) continue; // too far from what it is about
+		if (top < barRoom() || cornerTaken(left + w, top, width) || top < y - h - 3 * line / 2) continue; // too far from what it is about
 		taken[count].left = left - 3;
 		taken[count].right = left + w + 3;
 		taken[count].top = top;
