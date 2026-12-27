@@ -9,6 +9,14 @@ typedef struct {
 
 // The newest comes first, and is what the log opens on. Each has a page of its own.
 static const UpdateEntry UPDATES[] = {
+	{"1.3.1-beta: Bug fixes and map loading performance.",
+		{"Reduced frame drops during map loading. Scenery updates and memory cleanup are now spread over several frames.",
+		 "Fixed: map regions loaded too late when running, which left unloaded terrain in view. They now preload in the direction you move.",
+		 "Fixed: scenery changes, such as opened doors and cut trees, were lost when the map was rebuilt.",
+		 "Fixed: depth flickering (z-fighting) on ground effects and symbols, such as the home teleport circle.",
+		 "Fixed: dialogue head models were scaled wrong and clipped, and the symbol in Sergeant Damien's drill did not render.",
+		 "The default view distance is now 25 tiles, up from 20. A distance you have already set is kept."},
+		NULL},
 	{"1.3-beta: Smoother performance and app feedback.",
 		{"The game runs smoother. In Lumbridge, a New 3DS XL gets up to 40% more frames per second.",
 		 "New: App Feedback on the Settings tab. Report an issue or request a feature from inside the app, without a GitHub account.",

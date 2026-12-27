@@ -134,6 +134,8 @@ static void fill_boxes(const Builder* b, MeshBoxes* to) {
 		}
 }
 
+int (*mesh_room_hook)(Mesh* mesh) = NULL;
+
 static int finish_chunk(Builder* b) {
 	Mesh* m = b->mesh;
 	MeshChunk* c = b->chunk;
@@ -170,7 +172,7 @@ static int finish_chunk(Builder* b) {
 			boxes++;
 		}
 	size_t x = (sizeof(MeshBoxes) + boxes * sizeof(MeshBox) + 15) & ~(size_t)15;
-	if (m->poolUsed + a + i + r + x + g > m->poolSize) return -1;
+	while (m->poolUsed + a + i + r + x + g > m->poolSize) if (!mesh_room_hook || !mesh_room_hook(m)) return -1;
 	c->vertices = m->pool + m->poolUsed;
 	memcpy(c->vertices, b->vertices, vertexBytes);
 	m->poolUsed += a;
@@ -667,7 +669,7 @@ size_t mesh_emit_tile(const Scene* scene, const uint32_t* palette, int level, in
 		b.only = pieces[i].texture;
 		pieces[i].start = (uint32_t)b.directCount;
 		add_tile_objects(&b, level, x, y);
-		if (g) add_entity(&b, g->entity, g->xFine, g->zFine, g->yFine);
+		if (g) add_entity(&b, g->entity, g->xFine, g->zFine - SCENE_GROUND_LIFT, g->yFine);
 		pieces[i].count = (uint32_t)b.directCount - pieces[i].start;
 	}
 	*pieceCount = b.pieceCount;
@@ -746,30 +748,60 @@ int mesh_index_model(const ModelSource* scene, const uint32_t* palette, const Sc
 	return count;
 }
 
-void mesh_trim(Mesh* m, uint8_t* pool, int minX, int minY, int maxX, int maxY) {
-	uint32_t kept = 0;
+// Chunks lie in the pool in order, each one's indices and runs right after its vertices.
+size_t mesh_chunk_size(const MeshChunk* c) {
+	return (size_t)((uint8_t*)c->ground - c->vertices) + (((c->groundCount + c->washCount) * 2 + 15) & ~(size_t)15);
+}
+
+static int chunk_touches(const MeshChunk* c, int minX, int minY, int maxX, int maxY) {
+	int x = (int)(c->sector % MESH_SECTOR_GRID) * 8, y = (int)(c->sector / MESH_SECTOR_GRID) * 8;
+	return x + 8 > minX && y + 8 > minY && x <= maxX && y <= maxY;
+}
+
+size_t mesh_move_chunk(MeshChunk* c, uint8_t* to) {
+	size_t size = mesh_chunk_size(c);
+	if (to == c->vertices) return size;
+	ptrdiff_t by = to - c->vertices;
+	memmove(to, c->vertices, size);
+	c->vertices = to;
+	c->indices = (uint16_t*)((uint8_t*)c->indices + by);
+	c->runs = (MeshRun*)((uint8_t*)c->runs + by);
+	c->boxes = (MeshBoxes*)((uint8_t*)c->boxes + by);
+	c->ground = (uint16_t*)((uint8_t*)c->ground + by);
+	c->wash = c->ground + c->groundCount;
+	return size;
+}
+
+size_t mesh_trimmed_size(const Mesh* m, int minX, int minY, int maxX, int maxY) {
+	size_t size = 0;
+	for (uint32_t i = 0; i < m->chunkCount; i++) if (chunk_touches(&m->chunks[i], minX, minY, maxX, maxY)) size += mesh_chunk_size(&m->chunks[i]);
+	return size;
+}
+
+void mesh_move_down(Mesh* m, uint8_t* pool) {
 	size_t used = 0;
+	for (uint32_t i = 0; i + 1 < m->chunkCount; i++) used += mesh_move_chunk(&m->chunks[i], pool + used);
+	m->poolSize += (size_t)(m->pool - pool);
+	m->pool = pool;
+}
+
+void mesh_drop(Mesh* m, int minX, int minY, int maxX, int maxY) {
+	uint32_t kept = 0, objects = 0;
+	uint16_t place[MESH_MAX_CHUNKS];
 	for (uint32_t i = 0; i < m->chunkCount; i++) {
 		MeshChunk c = m->chunks[i];
-		int x = (int)(c.sector % MESH_SECTOR_GRID) * 8, y = (int)(c.sector / MESH_SECTOR_GRID) * 8;
-		if (x + 8 <= minX || y + 8 <= minY || x > maxX || y > maxY) continue;
-		// Chunks lie in the pool in order, each one's indices and runs right after its vertices, so they only ever move down.
-		size_t indexAt = (size_t)((uint8_t*)c.indices - c.vertices), runAt = (size_t)((uint8_t*)c.runs - c.vertices), boxAt = (size_t)((uint8_t*)c.boxes - c.vertices), groundAt = (size_t)((uint8_t*)c.ground - c.vertices), size = groundAt + (((c.groundCount + c.washCount) * 2 + 15) & ~(size_t)15);
-		memmove(pool + used, c.vertices, size);
-		c.vertices = pool + used;
-		c.indices = (uint16_t*)(c.vertices + indexAt);
-		c.runs = (MeshRun*)(c.vertices + runAt);
-		c.boxes = (MeshBoxes*)(c.vertices + boxAt);
-		c.ground = (uint16_t*)(c.vertices + groundAt);
-		c.wash = c.ground + c.groundCount;
-		used += size;
+		place[i] = 0xFFFF;
+		if (!chunk_touches(&c, minX, minY, maxX, maxY)) continue;
+		place[i] = (uint16_t)kept;
 		if (m->parts && kept != i) memmove(m->parts[kept], m->parts[i], sizeof(MeshParts));
 		m->chunks[kept++] = c;
 	}
 	m->chunkCount = kept;
-	m->pool = pool;
-	m->poolUsed = used;
-	m->objectCount = 0;
+	for (uint32_t i = 0; i < m->objectCount && m->objects; i++) {
+		MeshObject o = m->objects[i];
+		if ((o.chunk = place[o.chunk]) != 0xFFFF) m->objects[objects++] = o;
+	}
+	m->objectCount = objects;
 }
 
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize) {
@@ -817,7 +849,7 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 						else if (scene->tiles[level][x][y].ground) {
 							const SceneGround* g = scene->tiles[level][x][y].ground;
 							begin_object(&b);
-							add_entity(&b, g->entity, g->xFine, g->zFine, g->yFine);
+							add_entity(&b, g->entity, g->xFine, g->zFine - SCENE_GROUND_LIFT, g->yFine);
 							end_object(&b, level, x, y, 3, g->locId, 1, 1);
 						}
 					}

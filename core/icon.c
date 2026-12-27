@@ -29,6 +29,10 @@ static int edge(int ax, int ay, int bx, int by, int px, int py) {
 	return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
 }
 
+#define HEAD_MAX 96 // the largest canvas, each way
+
+static bool onEdge[HEAD_MAX * HEAD_MAX]; // whether what a pixel shows is the edge of a face
+
 static void fill_triangle(const Corner* a, const Corner* b, const Corner* c, const TexturePixels* texture, uint32_t* pixels, int* depths) {
 	int area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
 	if (area == 0) return;
@@ -48,16 +52,20 @@ static void fill_triangle(const Corner* a, const Corner* b, const Corner* c, con
 			if (area > 0 ? (w0 < 0 || w1 < 0 || w2 < 0) : (w0 > 0 || w1 > 0 || w2 > 0)) continue;
 			long depth = ((long)w0 * a->depth + (long)w1 * b->depth + (long)w2 * c->depth) / area;
 			int at = y * canvasW + x;
-			if (depth >= depths[at]) continue;
+			// Of two at the same depth the later one shows, such as a drawing on a board. Where the edges of two only meet, the first does.
+			bool edging = w0 == 0 || w1 == 0 || w2 == 0;
+			if (depth > depths[at] || (depth == depths[at] && edging && onEdge[at])) continue;
 			int r = (int)(((long)w0 * a->r + (long)w1 * b->r + (long)w2 * c->r) / area);
 			if (texture) {
 				uint32_t texel = icon_texel(texture, (int)(((long)w0 * a->u + (long)w1 * b->u + (long)w2 * c->u) / area), (int)(((long)w0 * a->v + (long)w1 * b->v + (long)w2 * c->v) / area), r);
 				if (!texel) continue;
 				depths[at] = (int)depth;
+				onEdge[at] = edging;
 				pixels[at] = texel;
 				continue;
 			}
 			depths[at] = (int)depth;
+			onEdge[at] = edging;
 			int g = (int)(((long)w0 * a->g + (long)w1 * b->g + (long)w2 * c->g) / area);
 			int bl = (int)(((long)w0 * a->b + (long)w1 * b->b + (long)w2 * c->b) / area);
 			uint32_t colour = (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)bl;
@@ -219,13 +227,34 @@ int icon_render(ModelSource* s, const uint32_t* palette, int id, int stack, uint
 	return render(s, palette, id, stack, 1, ICON_SHADOW, 0, pixels);
 }
 
-#define HEAD_MAX 96
 #define HEAD_YAW 128 // turned a little, as heads are in the original
 
 static int headYaw = HEAD_YAW;
 
 void head_set_yaw(int yaw) {
 	headYaw = yaw < 0 ? HEAD_YAW : yaw & 2047;
+}
+
+static int head_span(const int32_t* vx, const int32_t* vy, int vertexCount, int* centreX, int* centreY) {
+	int minX = INT_MAX, maxX = INT_MIN, minY = INT_MAX, maxY = INT_MIN;
+	for (int v = 0; v < vertexCount; v++) {
+		if (vx[v] < minX) minX = vx[v];
+		if (vx[v] > maxX) maxX = vx[v];
+		if (vy[v] < minY) minY = vy[v];
+		if (vy[v] > maxY) maxY = vy[v];
+	}
+	*centreX = (minX + maxX) / 2;
+	*centreY = (minY + maxY) / 2;
+	return maxX - minX > maxY - minY ? maxX - minX : maxY - minY;
+}
+
+void head_fit(HeadMesh* mesh, const int32_t* vx, const int32_t* vy, int vertexCount) {
+	int x, y, span = head_span(vx, vy, vertexCount, &x, &y);
+	bool other = mesh->restSpan > 0 && (span * 4 > mesh->restSpan * 5 || span * 5 < mesh->restSpan * 4);
+	mesh->centreX = other ? x : mesh->restX;
+	mesh->centreY = other ? y : mesh->restY;
+	if (!other) span = mesh->restSpan;
+	mesh->scale = span > 0 ? 256 * 256 / span : 256; // turned into pixels when the size is known
 }
 
 int head_prepare(ModelSource* s, const uint32_t* palette, const SceneBase* m, int textured, HeadMesh* out) {
@@ -243,17 +272,8 @@ int head_prepare(ModelSource* s, const uint32_t* palette, const SceneBase* m, in
 	}
 	out->cornerCount = (uint32_t)count;
 	if (!textured) out->pieces[0] = (MeshPiece){-1, 0, out->indexCount};
-	int minX = INT_MAX, maxX = INT_MIN, minY = INT_MAX, maxY = INT_MIN;
-	for (int v = 0; v < m->vertexCount; v++) {
-		if (m->vx[v] < minX) minX = m->vx[v];
-		if (m->vx[v] > maxX) maxX = m->vx[v];
-		if (m->vy[v] < minY) minY = m->vy[v];
-		if (m->vy[v] > maxY) maxY = m->vy[v];
-	}
-	int span = maxX - minX > maxY - minY ? maxX - minX : maxY - minY;
-	out->centreX = (minX + maxX) / 2;
-	out->centreY = (minY + maxY) / 2;
-	out->scale = span > 0 ? 256 * 256 / span : 256; // turned into pixels when the size is known
+	out->restSpan = head_span(m->vx, m->vy, m->vertexCount, &out->restX, &out->restY);
+	head_fit(out, m->vx, m->vy, m->vertexCount);
 	return 0;
 }
 

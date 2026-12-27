@@ -365,6 +365,13 @@ static NetPicture* picture_slot(NetClient* c, int id) {
 	return &c->pictures[at];
 }
 
+// A place shows one thing at a time, so whatever is put there takes a talking head away.
+static void take_head(NetClient* c, int id) {
+	if (c->headKind == NET_HEAD_NONE || c->headComponent != id) return;
+	c->headKind = NET_HEAD_NONE;
+	c->headVersion++;
+}
+
 static void enter_area(NetClient* c, int zoneX, int zoneY, int localX, int localY, int plane);
 
 // The server sometimes names the area we are already in. The client ignores that, and so must this: building it again
@@ -498,7 +505,16 @@ static void enter_area(NetClient* c, int zoneX, int zoneY, int localX, int local
 	c->groundVersion++;
 	c->rebuildPending = 1;
 	c->rebuilds++;
-	c->changeCount = 0; // anything older belonged to the previous scene
+	// So do changes to objects that are still waiting.
+	for (int waiting = c->changeCount; waiting > 0; waiting--) {
+		NetLocChange change;
+		net_next_change(c, &change);
+		int x = change.x - shiftX, y = change.y - shiftY;
+		if (x < 0 || y < 0 || x >= 104 || y >= 104) continue;
+		change.x = (uint8_t)x;
+		change.y = (uint8_t)y;
+		c->changes[(c->changeHead + c->changeCount++) % NET_MAX_CHANGES] = change;
+	}
 }
 
 static void add_hit(NetNpc* n, int damage, int type) {
@@ -1284,6 +1300,7 @@ static void handle_packet(NetClient* c, int opcode, const uint8_t* data, int len
 		int id = ig4(&b);
 		ig2add(&b);
 		NetPicture* p = picture_slot(c, id);
+		take_head(c, id);
 		p->kind = NET_PICTURE_MODEL;
 		p->value = g2add(&b);
 		p->version = ++c->ifaceVersion;
@@ -1291,6 +1308,7 @@ static void handle_packet(NetClient* c, int opcode, const uint8_t* data, int len
 		In b = {data, (size_t)length, 0, 0};
 		int amount = g4(&b), id = mg4(&b);
 		NetPicture* p = picture_slot(c, id);
+		take_head(c, id);
 		p->kind = NET_PICTURE_ITEM;
 		p->amount = amount;
 		p->value = ig2add(&b);

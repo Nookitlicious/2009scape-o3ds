@@ -53,9 +53,9 @@ static void finish(Builder* b, const PickObject* p) {
 
 int pick_build(Scene* s, PickObject* out, int max) {
 	Builder b = {out, 0, max, s};
-	for (int l = 0; l < SCENE_LEVELS; l++) {
-		for (int x = 0; x < SCENE_SIZE; x++) {
-			for (int y = 0; y < SCENE_SIZE; y++) {
+	for (int l = s->low[0]; l < s->high[0]; l++) {
+		for (int x = s->low[1]; x < s->high[1]; x++) {
+			for (int y = s->low[2]; y < s->high[2]; y++) {
 				const SceneTile* t = &s->tiles[l][x][y];
 				PickObject* p;
 				if (t->wall && (p = start(&b, t->wall->locId, l, x, y, 0))) {

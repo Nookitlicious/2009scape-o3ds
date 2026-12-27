@@ -119,12 +119,10 @@ static bool loadFromServer(void) {
 	return ok;
 }
 
-// The server has moved us to a new area. If the player is still on the old map, play goes on while the new one is built.
+// The server has moved us to a new area. If the player is still on the old map, play goes on, and a new one is built if it is needed.
 static bool changeArea(void) {
 	if (menuOpen) closeMenu(); // its entries hold tiles of the old area
-	struct mallinfo info = mallinfo();
-	if (info.uordblks > MAP_HEAP_BUSY) forgetAnimations(false);
-	if (!mapBeginBackground()) return loadFromServer();
+	if (!mapEnterArea()) return loadFromServer();
 	net.rebuildPending = 0;
 	panelDirty = true;
 	return true;
@@ -285,12 +283,8 @@ static bool updateOnline(double frameMs, bool* sceneReady) {
 	int arrived = mapFinishBackground(menuOpen); // an open menu points into the old map's list
 	if (arrived > 0) panelDirty = true;
 	if (arrived < 0) *sceneReady = loadFromServer();
-	// Object changes belong to the new map, so they wait until it is here.
-	if (!mapThread) {
-		if (net.changeCount > 0) waitForGpu();
-		applyChanges();
-		if (*sceneReady) statesUpdate();
-	}
+	if (*sceneReady && !mapLookAhead()) *sceneReady = loadFromServer();
+	changesDue = *sceneReady; // done in renderGame, where the GPU rests anyway
 	if (net.flagCleared) {
 		net.flagCleared = 0;
 		walkFlagX = walkFlagY = -1;

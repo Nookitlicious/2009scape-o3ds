@@ -100,7 +100,7 @@ static char loadReport[400] = "";
 static u16* mapImage; // the scene at 4 pixels per tile, north up
 static float targetX, targetZ, targetH; // view space, in tiles
 static float yaw = 0.0f, pitch = 0.6f, zoom = 13.0f;
-static int sceneIndex = 0, radiusIndex = 1, modeIndex = 0;
+static int sceneIndex = 0, radiusIndex = 2, modeIndex = 0;
 static int uLoc_mvp;
 static shaderProgram_s gameProgram;
 static C3D_Mtx modelScale;
@@ -153,6 +153,7 @@ static bool selfTest = false; // set only while the self-test runs
 static void testLog(const char* text);
 static void meshHashAll(void);
 static void meshHashLater(void);
+static void meshHashNone(void);
 static void forgetHidden(void);
 static void meshMarkChanged(const void* address, size_t size);
 
@@ -256,6 +257,8 @@ static void resetHead(void);
 static void applyPoolResets(void);
 static void poseAhead(void);
 static void waitForGpu(void);
+static void changesStep(void);
+static bool gpuResting = false; // a picture has been begun, and nothing is drawn in it yet
 static void movingDraw(const C3D_Mtx* mapMvp);
 static void lampsForSquare(int chunk);
 static void lampsNone(void);
@@ -772,6 +775,10 @@ static void renderGame(bool sceneReady) {
 		poseAhead();
 	}
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	gpuResting = true;
+	if (settleStuck) mapSettle(true);
+	changesStep();
+	gpuResting = false;
 	shadowsStep();
 	applyPoolResets(); // beginning a frame waits for the GPU, so nothing is reading these now
 	if (sceneReady) airUpdate(targetX + mapShiftX, mapShiftY - targetZ);
@@ -784,6 +791,7 @@ static void renderGame(bool sceneReady) {
 
 // Returns once the GPU has finished, so memory it reads can safely change.
 static void waitForGpu(void) {
+	if (gpuResting) return;
 	C3D_FrameBegin(0);
 	C3D_FrameEnd(0);
 }
@@ -978,7 +986,10 @@ static void frameTick(double frameMs, bool* sceneReady) {
 	feedbackTick();
 	updateTip();
 	bool welcome = updateLogFrame(); // it has both screens
-	if (welcome || (quitOpen && gameOnBottom)) gspWaitForVBlank();
+	if (welcome || (quitOpen && gameOnBottom)) {
+		changesStep();
+		gspWaitForVBlank();
+	}
 	else renderGame(*sceneReady);
 	hudFrameMs = frameMs;
 	// Dragging and rotating ask for a redraw on every frame. Swapping this screen that often, on top of what

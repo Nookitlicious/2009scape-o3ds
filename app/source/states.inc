@@ -78,3 +78,11 @@ static void statesUpdate(void) {
 		panelDirty = true;
 	}
 }
+
+// Called once for every frame, while the GPU rests.
+static void changesStep(void) {
+	if (!changesDue || !mapLoaded || changesNoMemory()) return;
+	changesDue = false;
+	applyChanges();
+	statesUpdate();
+}
