@@ -7,7 +7,7 @@ This page lists the changes being prepared for the version after 1.3.2-beta. The
 | [Prayer and attack style tooltips](#prayer-and-attack-style-tooltips) | New feature | Finished and tried on a New 3DS XL |
 | [Cancel closes windows](#cancel-closes-windows) | Improvement | Finished and tried on a New 3DS XL |
 | [Cursor speed](#cursor-speed) | New setting | Finished and tried on a New 3DS XL |
-| [FPS limit](#fps-limit) | New setting | Finished, tested in an emulator |
+| [FPS limit](#fps-limit) | New setting | Finished and tried on a New 3DS XL |
 | [Old 3DS version](#old-3ds-version) | Separate build | In progress, no date |
 
 ## New features and improvements
