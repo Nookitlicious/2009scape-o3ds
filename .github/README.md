@@ -1,6 +1,6 @@
 # Planned changes
 
-This page lists the changes being prepared for the version after 1.3.1-beta. They are not in a release yet, and anything here can still change. For the app itself, how to install it and the current version, go to the [main page](https://github.com/deathbygin/2009scape-3ds/tree/main).
+This page lists the changes being prepared for the version after 1.3.2-beta. They are not in a release yet, and anything here can still change. For the app itself, how to install it and the current version, go to the [main page](https://github.com/deathbygin/2009scape-3ds/tree/main).
 
 | Change | Kind | Status |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ Have an idea or found a problem? Press App Feedback on the Settings tab, or post
 
 ## Already released
 
+- **1.3.2-beta:** fixes for animations that stopped, missing tiles on the Lumbridge bridge, and the rat pen on Tutorial Island
 - **1.3.1-beta:** less stuttering while land loads, land that loads before you reach it, a view distance of 25, and fixes for changed scenery, heads in conversations and flickering ground symbols
 - **1.3-beta:** App Feedback, the Status Bar plugin, the app log, smoother performance and the fix for disappearing ground items
 
