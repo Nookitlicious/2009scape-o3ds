@@ -1203,6 +1203,7 @@ int main(int argc, char** argv) {
 		padSettle(&pad);
 		bool asking;
 		if (quitInput(down, touch, &asking)) break;
+		inputFrameMs = frameMs;
 		if (!bench.running && !asking) handleInput(down, held, touch, pad);
 		idleTick(held != 0 || down != 0 || pad.dx || pad.dy);
 

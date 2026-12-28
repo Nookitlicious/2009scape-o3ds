@@ -776,11 +776,24 @@ static void menuTurn(void) {
 	panelDirty = true;
 }
 
+static int cursorSpeed(void) {
+	return prefs[PREF_CURSOR] ? prefs[PREF_CURSOR] : CURSOR_USUAL;
+}
+
+// By time, so that it goes as fast at any frame rate. A longer wait than the slowest limit on frames is a hitch, which must
+// not throw it across the screen.
+#define CURSOR_A_SECOND 200.0f // pixels, at the usual speed with the pad pushed all the way
+#define CURSOR_MOST_MS (1000.0 / FPS_LEAST)
+
+static double inputFrameMs = 16.7; // how long the last frame took
+
 static bool cursorMove(circlePosition pad) {
 	float mx = pad.dx / 156.0f, my = pad.dy / 156.0f;
 	if (mx == 0 && my == 0) return false;
-	cursorX += mx * 5.0f;
-	cursorY -= my * 5.0f;
+	const float seconds = (float)(inputFrameMs < CURSOR_MOST_MS ? inputFrameMs : CURSOR_MOST_MS) / 1000.0f;
+	const float step = CURSOR_A_SECOND * seconds * cursorSpeed() / CURSOR_USUAL;
+	cursorX += mx * step;
+	cursorY -= my * step;
 	cursorX = cursorX < 0 ? 0 : cursorX > 399 ? 399 : cursorX;
 	cursorY = cursorY < 0 ? 0 : cursorY > 239 ? 239 : cursorY;
 	return true;
@@ -817,6 +830,8 @@ static void handleMenu(u32 down, touchPosition touch, circlePosition pad) {
 
 // ---- presses ----
 
+static bool speedHeld; // in controls.inc
+static void speedFollow(u32 held, touchPosition touch);
 static bool dropPress(int x, int y, int width); // in plugingame.inc
 static void dropUpdate(void);
 static void replyUpdate(void);
@@ -1166,7 +1181,9 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 		if ((down & KEY_B) && usingSlot >= 0) cancelUse();
 	}
 
-	if (bagPressSlot >= 0 && bagByCursor) {
+	if (speedHeld) {
+		speedFollow(held, touch);
+	} else if (bagPressSlot >= 0 && bagByCursor) {
 		// one thing at a time
 	} else if (down & KEY_TOUCH) {
 		if (gameOnBottom) {

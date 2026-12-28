@@ -10,6 +10,7 @@ static const struct {
 };
 #define CONTROL_SWITCH_COUNT 3
 #define CONTROL_RESET 50 // what controlsLay calls it, and the first action
+#define CONTROL_SPEED 40
 #define CONTROL_BIND 100
 
 // What stays as it is. keys is what to press: pictures in capitals, words between them, and actions by number after an @,
@@ -190,6 +191,61 @@ static int keysLay(u8* fb, int width, int x, int y, int room, const char* keys) 
 	return line * (CONTROL_KEY_H + 2) + CONTROL_KEY_H;
 }
 
+// ---- the slider for the speed of the cursor ----
+
+#define SPEED_TEXT_W 38
+#define SPEED_KNOB_W 12
+#define SPEED_GRAB 3 // pixels to the side, after which it is the slider that is dragged and not the page
+
+static bool speedHeld = false; // by the stylus, or by the cursor with A down
+static u32 speedKey;
+static int speedAside = 0; // samples in a row that were to the side
+static void prefsSave(void);
+
+static void speedPlace(int width, int* x, int* w) {
+	*x = 8 + SPEED_KNOB_W / 2;
+	*w = width - SCROLL_W - 6 - SPEED_TEXT_W - SPEED_KNOB_W / 2 - *x;
+}
+
+static void drawSpeed(u8* fb, int width, int y) {
+	int x, w, speed = cursorSpeed();
+	char text[8];
+	speedPlace(width, &x, &w);
+	const int at = x + w * speed / 100;
+	skinCell(fb, width, x, y + 7, w, 10, SKIN_DARK);
+	fillRect(fb, width, x + 1, y + 9, at - x, 6, 140, 58, 40);
+	fillRect(fb, width, x + w * CURSOR_USUAL / 100, y + 3, 1, 18, 255, 200, 60); // how it is at first
+	skinButton(fb, width, at - SPEED_KNOB_W / 2, y, SPEED_KNOB_W, CONTROL_SWITCH_H - 2, SKIN_LIT);
+	snprintf(text, sizeof(text), "%d%%", speed);
+	drawText(fb, width, width - SCROLL_W - 8 - textWidth(text), y + 8, text, 255, 255, 255);
+}
+
+static void speedSet(int px, int width) {
+	int x, w;
+	speedPlace(width, &x, &w);
+	px = px < x ? x : px > x + w ? x + w : px;
+	int speed = ((px - x) * 100 / CURSOR_STEP + w / 2) / w * CURSOR_STEP;
+	if (speed < CURSOR_LEAST) speed = CURSOR_LEAST;
+	if (speed == cursorSpeed()) return;
+	prefs[PREF_CURSOR] = speed;
+	panelDirty = true;
+}
+
+static void speedHold(u32 key) {
+	speedHeld = true;
+	speedKey = key;
+}
+
+// Only saved once it is let go, not for every step.
+static void speedFollow(u32 held, touchPosition touch) {
+	const bool stylus = speedKey == KEY_TOUCH;
+	if (!(held & speedKey) || pageKind != PAGE_CONTROLS || gameOnBottom == stylus) {
+		speedHeld = false;
+		prefsSave();
+	} else if (!stylus) speedSet((int)cursorX, 400);
+	else if (touch.px || touch.py) speedSet(touch.px, 320); // an empty sample is noise
+}
+
 // ---- the page ----
 
 static bool controlOn(int which) {
@@ -225,6 +281,11 @@ static int controlsLay(u8* fb, int width, int hitX, int hitY, int* hit) {
 	}
 	at += CONTROL_SCHEME_H + 2;
 	at += controlsWords(CONTROL_SEEN ? fb : NULL, width, 8, CONTROL_Y, right - 8, prefs[PREF_LEFTPAW] ? "Swap is on the left and Chat on the right." : "Swap is on the right and Chat on the left.", 200, 184, 150);
+	if (CONTROL_SEEN) drawHeading(fb, width, 8, CONTROL_Y + 9, "Cursor speed");
+	at += CONTROL_HEAD_H;
+	if (CONTROL_SEEN) drawSpeed(fb, width, CONTROL_Y);
+	if (hit && hitX >= 8 && hitX < right && hitY >= CONTROL_Y && hitY < CONTROL_Y + CONTROL_SWITCH_H - 2) *hit = CONTROL_SPEED;
+	at += CONTROL_SWITCH_H;
 	for (int i = 0; i < CONTROL_SWITCH_COUNT; i++) {
 		if (i == 0) {
 			if (CONTROL_SEEN) drawHeading(fb, width, 8, CONTROL_Y + 9, "Shown on the game");
@@ -285,7 +346,23 @@ static int controlsTotal(int width) {
 	return controlsLay(NULL, width, 0, 0, NULL);
 }
 
-static void prefsSave(void);
+// The stylus is down on the page. If that was on the slider, going to the side or holding still takes hold of it, while going
+// up or down moves the page as anywhere else.
+static bool speedGrab(int startX, int startY, touchPosition touch, bool longEnough) {
+	if (pageKind != PAGE_CONTROLS) return false;
+	int hit = 0, dx = abs(touch.px - startX), dy = abs(touch.py - startY);
+	speedAside = dx >= SPEED_GRAB && dx > dy ? speedAside + 1 : 0;
+	if (speedAside < 2 && !longEnough) return false; // one bad sample is not a drag
+	controlsLay(NULL, 320, startX, startY, &hit);
+	if (hit != CONTROL_SPEED) return false;
+	speedAside = 0;
+	bindSure = false;
+	bindAsked = -1;
+	bindSays[0] = 0;
+	speedHold(KEY_TOUCH);
+	speedSet(touch.px, 320);
+	return panelDirty = true;
+}
 
 static void pressControlsCell(int x, int y, int width) {
 	int hit = 0;
@@ -296,6 +373,12 @@ static void pressControlsCell(int x, int y, int width) {
 	if (!hit) return;
 	bindSays[0] = 0;
 	panelDirty = true;
+	if (hit == CONTROL_SPEED) {
+		speedSet(x, width);
+		if (width == 400) speedHold(KEY_A); // the cursor presses at once, and the stylus as it lifts
+		else prefsSave();
+		return;
+	}
 	if (hit >= CONTROL_BIND) {
 		bindAsked = hit - CONTROL_BIND;
 		return;

@@ -497,6 +497,8 @@ static bool pressList(int x, int y, int width) {
 	return true;
 }
 
+static bool speedGrab(int startX, int startY, touchPosition touch, bool longEnough); // in controls.inc
+
 // The stylus on a list: nothing happens until it lifts, since it may be about to scroll.
 static bool listTouchBegin(int x, int y, int width) {
 	int top, bottom, total;
@@ -533,6 +535,10 @@ static void handleListTouch(u32 held, touchPosition touch) {
 		int dy = touch.py - listTouch.startY;
 		listTouch.farSamples = abs(dy) >= SCROLL_DRAG_PIXELS ? listTouch.farSamples + 1 : 0;
 		if (listTouch.farSamples >= 2) listTouch.dragged = true;
+		if (!listTouch.dragged && speedGrab(listTouch.startX, listTouch.startY, touch, (u32)nowMs() - listTouch.startMs >= BAG_HOLD_MS)) {
+			listTouch.active = false;
+			return;
+		}
 		if (listTouch.dragged) scrollList(list, listTouch.startScroll - dy, bottom - top, total);
 		else if (pageActive() && (u32)nowMs() - listTouch.startMs >= BAG_HOLD_MS) {
 			listTouch.active = false; // a hold lists the options, and the lift then does nothing

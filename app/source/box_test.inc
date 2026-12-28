@@ -388,3 +388,121 @@ static bool pawsTest(void) {
 	fprintf(testOut, "paws back=%d list=%d\n", back, list);
 	return right && tipped && cursorSwap && low && touchSwap && left && hid && kept && tabs && back && list;
 }
+
+// Pushes the pad for ten frames from the middle, and says how far the cursor went.
+static float speedWent(void) {
+	circlePosition pad = {78, 0};
+	cursorX = 100;
+	cursorY = 120;
+	for (int i = 0; i < 10; i++) {
+		handleInput(0, 0, NO_TOUCH, pad);
+		frameTick(16.7, testScene);
+	}
+	return cursorX - 100;
+}
+
+static int speedRow(int width) {
+	for (int y = PAGE_TOP; y < PAGE_BOTTOM; y++) {
+		int hit = 0;
+		controlsLay(NULL, width, 60, y, &hit);
+		if (hit == CONTROL_SPEED) return y;
+	}
+	return 0;
+}
+
+// The slider for the speed of the cursor, by stylus and by the cursor itself.
+static bool speedTest(void) {
+	int was = prefs[PREF_CURSOR], x, y, w, wrong = 0;
+	prefs[PREF_CURSOR] = 0;
+	openControls();
+	gameFrames(500);
+	bool came = pageKind == PAGE_CONTROLS;
+	pageShot(AUTOTEST_DIR "autotest_speed_usual.bmp");
+	speedPlace(320, &x, &w);
+	y = speedRow(320);
+	float usual = speedWent();
+	static const struct { int at, kept; } TRIES[] = {{100, 100}, {0, 10}, {30, 30}, {65, 65}};
+	// Half a push for ten frames. At 40 frames a second that is the 5 a frame of before there was a slider, and in the same
+	// time it goes as far at any other rate, but no further in one frame than at 10.
+	static const struct { double ms; float went; } RATES[] = {{25, 25}, {1000 / 60.0, 16.667f}, {1000 / 30.0, 33.333f}, {50, 50}, {100, 100}, {2000, 100}};
+	bool same = true;
+	for (int i = 0; i < 6; i++) {
+		inputFrameMs = RATES[i].ms;
+		float went = speedWent();
+		same = same && fabsf(went - RATES[i].went) < 0.1f;
+		fprintf(testOut, "speed frame_ms=%.1f went=%.2f wanted=%.2f\n", RATES[i].ms, went, RATES[i].went);
+	}
+	inputFrameMs = 16.7;
+	for (int i = 0; i < 4; i++) {
+		tap(x + w * TRIES[i].at / 100, y + 8);
+		float went = speedWent();
+		bool good = prefs[PREF_CURSOR] == TRIES[i].kept && fabsf(went - usual * TRIES[i].kept / 65) < 0.1f && !speedHeld;
+		wrong += !good;
+		fprintf(testOut, "speed tap=%d kept=%d went=%.2f good=%d\n", TRIES[i].at, prefs[PREF_CURSOR], went, good);
+	}
+	// A drag goes along, also past the end and off the row, and an empty sample changes nothing.
+	touchPosition touch = {(u16)(x + w / 2), (u16)(y + 8)};
+	handleInput(KEY_TOUCH, KEY_TOUCH, touch, NO_PAD);
+	bool drag = prefs[PREF_CURSOR] == 65 && !speedHeld; // not before it is known which way it goes
+	touch.px += 20;
+	for (int i = 0; i < 2; i++) handleInput(0, KEY_TOUCH, touch, NO_PAD);
+	drag = drag && speedHeld && prefs[PREF_CURSOR] == 60;
+	touch.px = (u16)(x + w * 80 / 100);
+	touch.py = 60;
+	handleInput(0, KEY_TOUCH, touch, NO_PAD);
+	drag = drag && prefs[PREF_CURSOR] == 80;
+	handleInput(0, KEY_TOUCH, NO_TOUCH, NO_PAD);
+	drag = drag && prefs[PREF_CURSOR] == 80;
+	touch.px = 319;
+	handleInput(0, KEY_TOUCH, touch, NO_PAD);
+	drag = drag && prefs[PREF_CURSOR] == 100;
+	touch.px = (u16)(x + w * 35 / 100);
+	handleInput(0, KEY_TOUCH, touch, NO_PAD);
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+	drag = drag && prefs[PREF_CURSOR] == 35 && !speedHeld;
+	gameFrames(500);
+	pageShot(AUTOTEST_DIR "autotest_speed_35.bmp");
+	// Up from the slider moves the page and leaves the speed, and holding still takes hold of it.
+	touch = (touchPosition){(u16)(x + w / 2), (u16)(y + 8)};
+	handleInput(KEY_TOUCH, KEY_TOUCH, touch, NO_PAD);
+	touch.py -= 30;
+	touch.px += 6;
+	for (int i = 0; i < 4; i++) handleInput(0, KEY_TOUCH, touch, NO_PAD);
+	bool page = pageScroll > 0 && prefs[PREF_CURSOR] == 35 && !speedHeld;
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+	page = page && prefs[PREF_CURSOR] == 35;
+	pageScroll = 0;
+	pressAndHold(KEY_TOUCH, x + w * 45 / 100, y + 8);
+	page = page && speedHeld && prefs[PREF_CURSOR] == 45;
+	touch = (touchPosition){(u16)(x + w * 35 / 100), (u16)(y + 8)};
+	handleInput(0, KEY_TOUCH, touch, NO_PAD);
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+	page = page && prefs[PREF_CURSOR] == 35 && !speedHeld;
+	prefs[PREF_CURSOR] = 0;
+	prefsLoad();
+	bool saved = prefs[PREF_CURSOR] == 35;
+	// With the page on the top screen.
+	swapScreens();
+	gameFrames(1200);
+	speedPlace(400, &x, &w);
+	y = speedRow(400);
+	pageScroll = 0;
+	cursorX = (float)(x + w * 90 / 100);
+	cursorY = (float)(y + 8);
+	handleInput(KEY_A, KEY_A, NO_TOUCH, NO_PAD);
+	bool above = prefs[PREF_CURSOR] == 90;
+	circlePosition left = {-156, 0};
+	for (int i = 0; i < 5; i++) handleInput(0, KEY_A, NO_TOUCH, left);
+	above = above && prefs[PREF_CURSOR] < 90 && speedHeld;
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+	above = above && !speedHeld;
+	gameFrames(500);
+	swapScreens();
+	gameFrames(1200);
+	shutControls();
+	bool went = pageKind != PAGE_CONTROLS;
+	prefs[PREF_CURSOR] = was;
+	prefsSave();
+	fprintf(testOut, "speed came=%d same=%d wrong=%d drag=%d page=%d saved=%d above=%d went=%d\n", came, same, wrong, drag, page, saved, above, went);
+	return came && same && !wrong && drag && page && saved && above && went;
+}
