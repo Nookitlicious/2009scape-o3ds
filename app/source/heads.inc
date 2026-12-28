@@ -23,6 +23,7 @@ static struct {
 	SceneBase* base;
 	HeadMesh mesh;
 	BoneTable* bones;
+	bool failed; // for want of memory
 } headWork;
 
 // The expression, if it is for this head.
@@ -49,8 +50,10 @@ static void resetHead(void) {
 
 static void headRun(ModelSource* models) {
 	headWork.bones = NULL;
+	model_short = 0;
 	memset(&headWork.mesh, 0, sizeof(headWork.mesh));
 	headWork.base = headWork.npc ? scene_build_npc_head(models, headWork.npc) : scene_build_player_head(models, &headWork.look);
+	headWork.failed = model_short;
 	if (!headWork.base) return;
 	if (head_prepare(models, world.palette, headWork.base, 1, &headWork.mesh) != 0) {
 		scene_free_base(headWork.base);
@@ -61,6 +64,7 @@ static void headRun(ModelSource* models) {
 }
 
 static void requestHead(void) {
+	if (retryWaits(RETRY_HEAD, 0)) return;
 	headWork.version = headVersion;
 	headWork.npc = NULL;
 	const NetLook* l = &net.looks[NET_SELF_ID];
@@ -81,6 +85,10 @@ static void collectHead(void) {
 		if (headWork.base) scene_free_base(headWork.base);
 		head_free(&headWork.mesh);
 		if (headWork.bones) anim_free_bones(headWork.bones);
+		return;
+	}
+	if (!headWork.base && headWork.failed) {
+		retryLater(RETRY_HEAD, 0);
 		return;
 	}
 	headWanted = false;

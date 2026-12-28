@@ -106,6 +106,41 @@ static void loaderStop(void) {
 	loaderThread = NULL;
 }
 
+// A read can fail for a moment, mostly while a map is built and there is hardly any memory left. Taking that for something
+// that does not exist would leave people without their animations for good, so it is tried again a little later.
+#define RETRY_MS 500
+#define RETRY_MAX 32
+enum { RETRY_FRAMES = 16, RETRY_BODY, RETRY_HEAD }; // the kinds below it are those of the definitions
+
+typedef struct {
+	int kind, id; // kind is one more than it says, 0 for nothing
+	u32 at;
+} Retry;
+
+static Retry retries[RETRY_MAX];
+static int retryNext = 0;
+
+static bool retryWaits(int kind, int id) {
+	for (int i = 0; i < RETRY_MAX; i++) if (retries[i].kind == kind + 1 && retries[i].id == id) return (u32)nowMs() - retries[i].at < RETRY_MS;
+	return false;
+}
+
+static void retryLater(int kind, int id) {
+	int at = -1;
+	for (int i = 0; i < RETRY_MAX && at < 0; i++) if (retries[i].kind == kind + 1 && retries[i].id == id) at = i;
+	if (at < 0) at = retryNext++ % RETRY_MAX;
+	retries[at] = (Retry){kind + 1, id, (u32)nowMs()};
+}
+
+// On the loader's thread. At most once a minute, since one cause can make many of them fail.
+static void readFailed(const char* what, int id) {
+	static long last = -60000;
+	if (nowMs() - last < 60000) return;
+	last = nowMs();
+	struct mallinfo info = mallinfo();
+	logLine("%s %d could not be read, %ld KB of heap free", what, id, ((long)__ctru_heap_size - (long)info.arena + (long)info.fordblks) >> 10);
+}
+
 // Definitions come in groups, each a read from the SD card the first time. What a frame finds missing is noted here,
 // read together, and there a few frames later.
 #define DEFS_MAX 16
@@ -122,6 +157,7 @@ static int defsNoItem[DEFS_MAX], defsNoItemCount = 0; // items that turned out n
 
 static void defsAsk(int kind, int id) {
 	if (kind != DEFS_ITEM) id >>= kind == DEFS_EFFECT ? 8 : 7;
+	if (retryWaits(kind, id)) return;
 	for (int i = 0; i < defsNextCount; i++) if (defsNext[i].kind == kind && defsNext[i].id == id) return;
 	if (defsNextCount < DEFS_MAX) defsNext[defsNextCount++] = (DefsWanted){kind, id, {0, 0}};
 }
@@ -135,8 +171,8 @@ static void defsRun(ModelSource* models) {
 		}
 		int archive = w->kind == DEFS_NPC ? SCENE_NPC_ARCHIVE : w->kind == DEFS_EFFECT ? SCENE_EFFECT_ARCHIVE : ANIM_SEQ_ARCHIVE;
 		if (js5_read_group(models->cache, archive, (u32)w->id, NULL, &w->data) == 0) continue;
-		w->data.data = calloc(1, 1); // an empty group, so that a damaged one is not asked for again and again
-		w->data.size = 0;
+		w->data = (Js5Buffer){NULL, 0};
+		readFailed("definitions", w->id);
 	}
 }
 
@@ -145,6 +181,10 @@ static void defsUpdate(void) {
 	if (defsJob.state == JOB_DONE) {
 		__dmb();
 		for (int i = 0; i < defsWorkCount; i++) {
+			if (defsWork[i].kind != DEFS_ITEM && !defsWork[i].data.data) {
+				retryLater(defsWork[i].kind, defsWork[i].id);
+				continue;
+			}
 			if (defsWork[i].kind == DEFS_NPC) scene_give_npc_group((u32)defsWork[i].id, defsWork[i].data);
 			if (defsWork[i].kind == DEFS_ITEM && !scene_obj_ready(defsWork[i].id)) defsNoItem[defsNoItemCount++ % DEFS_MAX] = defsWork[i].id;
 			if (defsWork[i].kind == DEFS_EFFECT) scene_give_effect_group((u32)defsWork[i].id, defsWork[i].data);

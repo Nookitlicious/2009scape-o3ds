@@ -1104,6 +1104,10 @@ int main(int argc, char** argv) {
 		audioBegin();
 	}
 	if (opened == 0) loadingTo("Making room for the world", NULL, 96);
+#ifdef RS3DS_LESS_HEAP
+	static void* volatile heapTaken;
+	heapTaken = malloc(RS3DS_LESS_HEAP * 1024); // the same for the other heap
+#endif
 #ifdef RS3DS_LESS_MEMORY
 	linearAlloc(RS3DS_LESS_MEMORY * 1024); // to see what happens where there is less of it than in the emulator
 #endif

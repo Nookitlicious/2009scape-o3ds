@@ -9,6 +9,11 @@ typedef struct {
 
 // The newest comes first, and is what the log opens on. Each has a page of its own.
 static const UpdateEntry UPDATES[] = {
+	{"1.3.2-beta: Bug fixes.",
+		{"Fixed: animations could stop when free memory was too fragmented to load them. Failed memory allocations for animations, models and maps are now detected and handled.",
+		 "Fixed: missing floor tiles, such as on the Lumbridge bridge. This is a server issue: it places empty objects that replace the ground decoration. The fix is specific to this client, which now ignores them.",
+		 "Fixed: talking to the Combat Instructor through the fence locked players in the rat pen on Tutorial Island. This is a server issue. The fix is specific to this client, which now asks you to leave the pen first. It cannot free players who are already locked in."},
+		NULL},
 	{"1.3.1-beta: Bug fixes and map loading performance.",
 		{"Reduced frame drops during map loading. Scenery updates and memory cleanup are now spread over several frames.",
 		 "Fixed: map regions loaded too late when running, which left unloaded terrain in view. They now preload in the direction you move.",

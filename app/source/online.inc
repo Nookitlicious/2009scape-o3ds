@@ -110,7 +110,7 @@ static bool loadFromServer(void) {
 	char name[32];
 	snprintf(name, sizeof(name), "zone_%d_%d", net.zoneX, net.zoneY);
 	mapCancel();
-	forgetAnimations(true); // the scene builder needs the memory back
+	forgetAnimations(); // the scene builder needs the memory back
 	bool ok = loadZone(net.zoneX, net.zoneY, (const int32_t (*)[4])net.keys, net.regionCount, serverPieces(), net.localX, net.localY, net.plane, name);
 	if (ok) placePlayerInstantly();
 	walkFlagX = walkFlagY = -1;
