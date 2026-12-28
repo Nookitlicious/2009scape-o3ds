@@ -98,7 +98,7 @@ static void tapSetting(int row, int choice) {
 	int count, x, y, w;
 	const SettingRow* rows = settingRows(&count);
 	settingPlace(row, choice, settingChoices(&rows[row]), 320, &x, &y, &w);
-	tap(x + w / 2, y + SETTING_BUTTON_H / 2);
+	tap(x + w / 2, y + settingButtonH() / 2);
 	gameFrames(900);
 }
 

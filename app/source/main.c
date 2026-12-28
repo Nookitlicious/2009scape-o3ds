@@ -767,6 +767,25 @@ static void benchFrame(double frameMs) {
 #define FB_BYTES (240 * 400 * 3)
 #define AUTOTEST_DIR "sdmc:/3ds/rs3ds/"
 
+// Keeps to the most frames a second that the player chose. The screens show 60, so it counts their refreshes: a frame is due
+// every 60 / limit of them, and what is left of a refresh is carried on to the next. Beginning a frame waits for one refresh
+// more, so this stops one short. It comes right before that, so that the time a frame takes to prepare counts as well.
+static void limitFrames(void) {
+	static s64 due = 0; // in parts of a refresh, of which there are as many as the limit
+	static int dueFor = 0;
+	const int limit = prefs[PREF_FPS];
+	if (limit < FPS_LEAST || limit >= FPS_MOST || bench.running) {
+		dueFor = 0;
+		return;
+	}
+	s64 now = (s64)C3D_FrameCounter(0) * limit;
+	if (dueFor != limit) due = now;
+	dueFor = limit;
+	due += FPS_MOST;
+	if (due <= now) due = now + limit; // too late for it: go on from here, without hurrying to catch up
+	while (((s64)C3D_FrameCounter(0) + 1) * limit < due) gspWaitForVBlank();
+}
+
 static void renderGame(bool sceneReady) {
 	C3D_RenderTarget* target = gameOnBottom ? targetBottom : targetTop;
 	texturesStep();
@@ -774,6 +793,7 @@ static void renderGame(bool sceneReady) {
 		chooseScene();
 		poseAhead();
 	}
+	limitFrames();
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 	gpuResting = true;
 	if (settleStuck) mapSettle(true);

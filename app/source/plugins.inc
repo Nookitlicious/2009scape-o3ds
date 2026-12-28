@@ -94,18 +94,24 @@ static void pluginNumbersSave(void) {
 	fclose(f);
 }
 
-static void pluginAskNumber(int* number, const char* hint) {
+// Returns -1 if nothing was typed.
+static int askNumber(const char* hint, int digits) {
 	char text[12] = "";
-	if (testKeyboardText) askForText(hint, text, sizeof(text), 9);
+	if (testKeyboardText) askForText(hint, text, sizeof(text), digits);
 	else {
 		SwkbdState keyboard;
-		swkbdInit(&keyboard, SWKBD_TYPE_NUMPAD, 2, 9);
+		swkbdInit(&keyboard, SWKBD_TYPE_NUMPAD, 2, digits);
 		swkbdSetHintText(&keyboard, hint);
 		swkbdSetValidation(&keyboard, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
-		if (keyboardShow(&keyboard, text, sizeof(text)) != SWKBD_BUTTON_CONFIRM) return;
+		if (keyboardShow(&keyboard, text, sizeof(text)) != SWKBD_BUTTON_CONFIRM) return -1;
 	}
-	if (text[0] < '0' || text[0] > '9') return;
-	*number = (int)strtol(text, NULL, 10);
+	return text[0] < '0' || text[0] > '9' ? -1 : (int)strtol(text, NULL, 10);
+}
+
+static void pluginAskNumber(int* number, const char* hint) {
+	int typed = askNumber(hint, 9);
+	if (typed < 0) return;
+	*number = typed;
 	if (number == &groundLeast) groundMarksSave();
 	else pluginNumbersSave();
 }
