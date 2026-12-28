@@ -689,6 +689,7 @@ int mesh_index_model(const ModelSource* scene, const uint32_t* palette, const Sc
 	if (!head || !next) {
 		free(head);
 		free(next);
+		model_short = 1;
 		return -1;
 	}
 	memset(head, 0xFF, sizeof(int) * (size_t)(m->vertexCount + 1));
@@ -823,7 +824,7 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 	b.wash = malloc(sizeof(uint16_t) * MAX_WASH);
 	b.bounds = malloc(sizeof(*b.bounds) * 16);
 	int rc = -2;
-	if (!b.vertices || !b.indices || !b.hash || !b.wash || !b.bounds) goto done;
+	if (!mesh->objects || !mesh->parts || !b.vertices || !b.indices || !b.hash || !b.wash || !b.bounds) goto done;
 	rc = -1;
 	for (int sector = 0; sector < MESH_SECTOR_GRID * MESH_SECTOR_GRID; sector++) {
 		b.sector = sector;

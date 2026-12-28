@@ -4632,6 +4632,7 @@ static bool effectsFocusTest(void) {
 #include "five_test.inc"
 #include "crowd_test.inc"
 #include "ahead_test.inc"
+#include "anim_test.inc"
 #include "move_test.inc"
 #include "ten_test.inc"
 #include "gaps_test.inc"
@@ -4666,6 +4667,8 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "gaps") == 0) ok = gapsTest();
 	if (strcmp(testFocus, "texture") == 0) ok = textureTest();
 	else if (strcmp(testFocus, "floor") == 0) ok = floorTest();
+	else if (strcmp(testFocus, "pen") == 0) ok = penTest();
+	else if (strcmp(testFocus, "slabs") == 0) ok = slabTest();
 	if (strcmp(testFocus, "drill") == 0) ok = drillTest();
 	if (strcmp(testFocus, "circles") == 0) ok = circlesTest();
 	if (strcmp(testFocus, "shadow") == 0 || strcmp(testFocus, "walls") == 0) ok = shadowTest();
@@ -4766,6 +4769,7 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "swap") == 0) ok = swapFocusTest();
 	if (strcmp(testFocus, "arrivals") == 0) ok = arrivalsFocusTest();
 	if (strcmp(testFocus, "ahead") == 0) ok = aheadFocusTest();
+	if (strcmp(testFocus, "anims") == 0) ok = animsFocusTest();
 	if (strcmp(testFocus, "cross") == 0) ok = crossFocusTest();
 	if (strcmp(testFocus, "private") == 0) ok = privateFocusTest();
 	if (strcmp(testFocus, "keys") == 0) ok = keysFocusTest();

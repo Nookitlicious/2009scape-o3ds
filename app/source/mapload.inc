@@ -17,7 +17,9 @@
 #define MAP_ROOM_ALWAYS_ENOUGH (34u * 1024 * 1024) // the largest map in the game is 33.4 MB
 #define MAP_SETTLE_BYTES (768u * 1024) // of a map that move down in one frame
 #define MAP_RESTING_BYTES (384u * 1024) // and while the GPU waits for it
-#define MAP_HEAP_BUSY (17u * 1024 * 1024) // the builder needs up to 35 MB of the 56, holes included, so above this animations are dropped first
+#define MAP_HEAP_BUSY (17u * 1024 * 1024) // the builder needs up to 35 MB of the 56, holes included, so above this animations out of use are dropped first
+#define MAP_NO_MEMORY -31
+#define ANIMS_KEPT_MS 30000 // the others would only be read again, when there is the least room for it
 
 typedef struct {
 	Scene scene;
@@ -102,7 +104,6 @@ static void audioMakeRoom(void);
 static void audioResume(void);
 static RoofMap* roofMap;
 static void waitForGpu(void);
-static void forgetAnimations(bool wait);
 static void shadowsInstall(const TerrainScene* t, bool pieces);
 static void shadowsFill(void);
 static void shadowsBuild(const Mesh* m, const TerrainScene* t);
@@ -194,8 +195,10 @@ static void mapJobRun(MapJob* job) {
 	memset(&job->timing, 0, sizeof(job->timing));
 	job->minimapMs = job->meshMs = 0;
 	job->mesh.poolUsed = 0;
+	model_short = 0;
 	job->rc = world_build_zone(&world, &job->scene, job->zoneX, job->zoneY, job->useKeys ? (const int32_t (*)[4])job->keys : NULL, job->keyCount,
 		job->inPieces ? (const int32_t (*)[WORLD_ZONES][WORLD_ZONES])job->pieces : NULL, loadingMap ? loadingClock : nowMs, &job->timing);
+	if (job->rc == 0 && job->behind && model_short) job->rc = MAP_NO_MEMORY; // some of it is missing, and the old map is still there
 	if (job->rc == 0) {
 		long t1 = nowMs();
 		job->pickCount = pick_build(&job->scene, job->picks, MAX_PICK_OBJECTS);
@@ -660,7 +663,7 @@ static void mapGiveRoom(void) {
 // if no thread could be had, and then the map must be loaded the slow way.
 static bool mapBegin(int zoneX, int zoneY, const int32_t (*keys)[4], int keyCount, MapPieces pieces) {
 	struct mallinfo info = mallinfo();
-	if (info.uordblks > MAP_HEAP_BUSY) forgetAnimations(false);
+	if (info.uordblks > MAP_HEAP_BUSY) anim_drop_unused(ANIMS_KEPT_MS);
 	mapStartedAt = nowMs();
 	if (selfTest) {
 		char line[160];

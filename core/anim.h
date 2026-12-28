@@ -49,11 +49,18 @@ const BasDef* anim_get_bas(int id); // another thread may ask for one that has b
 
 // Framesets are loaded separately because each one is a read from the SD card.
 // Reading may run on another thread, one at a time, while the rest is used here. The result is only visible once
-// it is added. A set of NULL adds an empty one, so that a missing frameset is not asked for again.
+// it is added. A set of NULL adds an empty one, so that a missing frameset is not asked for again. That is only for one the
+// cache does not have: *failed is set if it could not be read this time, for want of memory or by the card, and then it
+// must be asked for again instead. A set is never given with a part missing.
 typedef struct AnimFrameset AnimFrameset;
 int anim_frameset_loaded(int id);
-AnimFrameset* anim_read_frameset(int id);
+AnimFrameset* anim_read_frameset(int id, int* failed);
 void anim_add_frameset(int id, AnimFrameset* set);
+
+// Drops the sets that nobody has used for so many ms, going by anim_clock, which is to be set in every frame. It may run while
+// another set is being read.
+extern uint32_t anim_clock;
+void anim_drop_unused(uint32_t ms);
 
 // Nothing may be reading while this runs, and a set read before it must not be added afterwards.
 void anim_clear_framesets(void);
@@ -61,6 +68,9 @@ void anim_free_frameset(AnimFrameset* set);
 
 // True if everything needed to show this frame is in memory. Otherwise *missing is the frameset to load.
 int anim_frame_ready(const SeqDef* seq, int frame, int* missing);
+
+// True if the frame is in memory with nothing in it.
+int anim_frame_blank(const SeqDef* seq, int frame);
 
 BoneTable* anim_build_bones(const int32_t* vertexBones, int vertexCount);
 void anim_free_bones(BoneTable* bones);

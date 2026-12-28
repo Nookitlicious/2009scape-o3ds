@@ -43,6 +43,29 @@ static bool floorTest(void) {
 	return bridge && exchange && rug && table && meshCorrupt == 0;
 }
 
+// The slabs of the bridge at Lumbridge stay when the server puts "nothing" on them, and go when it takes them away.
+static int slabsSeen(void) {
+	int seen = 0;
+	for (u32 i = 0; i < mesh.objectCount; i++) {
+		const MeshObject* o = &mesh.objects[i];
+		if (o->id == 33905 && o->layer == 3 && !alreadyHidden(o)) seen++;
+	}
+	return seen;
+}
+
+static bool slabTest(void) {
+	overHome();
+	overCommand("tele 3248 3225 0", 9000);
+	int before = slabsSeen();
+	overCommand("ov nothing 3245 3226 7", 3000);
+	int after = slabsSeen();
+	capture(GFX_TOP, AUTOTEST_DIR "autotest_slabs.bmp");
+	overCommand("ov gone 3245 3226 2", 3000);
+	int taken = slabsSeen();
+	fprintf(testOut, "slabs before=%d after=%d taken=%d damage=%ld\n", before, after, taken, meshCorrupt);
+	return before == 22 && after == before && taken == before - 2 && meshCorrupt == 0;
+}
+
 // Sergeant Damien's event: his head has to fit its place while he talks, and the exercise he wants has to be seen on its
 // board. Then what lies flat on the ground: his mats, the tutors' circles and the circle of the home teleport.
 static int pictureEdge(const u32* p, int size) {

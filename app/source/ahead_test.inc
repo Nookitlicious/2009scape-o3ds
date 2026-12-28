@@ -1,4 +1,5 @@
-// Running a long way must never bring the player to where the land ends, however slowly maps are built. Focus "ahead".
+// Running a long way must never bring the player to where the land ends, however slowly maps are built. Focus "ahead", some 13
+// minutes. The test server needs the command "ov rested", from tools/test-server.
 
 #define AHEAD_SLOW_MS 8000 // what a real 3DS may need for one map
 
@@ -7,87 +8,137 @@ static int landLeft(int wayX, int wayY) {
 	return wayX > 0 ? keptMaxX - x : wayX < 0 ? x - keptMinX : wayY > 0 ? keptMaxY - y : y - keptMinY;
 }
 
-static bool aheadRun(const char* name, int fromX, int fromY, int toX, int toY) {
-	char command[40];
-	gameFrames(6000); // so that nobody is still walking when they arrive
-	snprintf(command, sizeof(command), "tele %d %d 0", fromX, fromY);
-	net_command(&net, command);
-	gameFrames(3000);
-	fprintf(testOut, "ahead came to %d\n", net_world_x(&net));
-	waitForMap(60000);
-	gameFrames(500);
-	fprintf(testOut, "ahead starts at %d, wanted %d, left=%d building=%d\n", net_world_x(&net), fromX, (int)landLeft((toX > fromX) - (toX < fromX), 0), mapThread != NULL);
-	int wayTestX = (toX > fromX) - (toX < fromX), wayTestY = (toY > fromY) - (toY < fromY);
-	long swaps = mapSwaps, pauses = mapPauses, noRoom = mapNoRoom, rebuilds = net.rebuilds, start = nowMs(), asked = 0, frames = 0;
-	int least = 1000, leastAt = 0, startX = net_world_x(&net), startY = net_world_y(&net), short20 = 0;
-	double worst = 0;
-	while (nowMs() - start < 150000) {
-		int x = net_world_x(&net), y = net_world_y(&net);
-		if (abs(x - toX) + abs(y - toY) <= 2) break;
-		if (nowMs() - asked > 1500) {
-			int stepX = toX - x, stepY = toY - y;
-			if (abs(stepX) > 18) stepX = stepX > 0 ? 18 : -18;
-			if (abs(stepY) > 18) stepY = stepY > 0 ? 18 : -18;
-			net_walk(&net, x + stepX, y + stepY, true);
-			asked = nowMs();
-		}
-		u64 tick = svcGetSystemTick();
-		gameFrames(1);
-		double ms = (svcGetSystemTick() - tick) / (double)CPU_TICKS_PER_MSEC;
-		if (ms > worst) worst = ms;
-		frames++;
-		int left = landLeft(wayTestX, wayTestY);
-		if (left < RADII[radiusIndex]) short20++;
-		if (left < least) {
-			least = left;
-			leastAt = wayTestX ? net_world_x(&net) : net_world_y(&net);
-		}
-	}
-	int went = abs(net_world_x(&net) - startX) + abs(net_world_y(&net) - startY);
-	long ms = nowMs() - start;
-	waitForMap(60000);
-	bool ok = went > 100 && least >= RADII[radiusIndex] && mapPauses == pauses;
-	fprintf(testOut, "ahead %s ok=%d went=%d in_ms=%ld least_left=%d at=%d short_frames=%d of %ld view=%d swaps=%ld server_asked=%ld pauses=%ld no_room=%ld worst_frame=%.0f corrupt=%ld\n# %s\n", name, ok, went, ms, least, leastAt, short20, frames, RADII[radiusIndex],
-		mapSwaps - swaps, net.rebuilds - rebuilds, mapPauses - pauses, mapNoRoom - noRoom, worst, meshCorrupt, loadReport);
-	fflush(testOut);
-	return ok;
+// What was seen on the way. Before the first new map is there, what counts is where the player stood when they set off, so that
+// is kept apart from the rest.
+typedef struct {
+	int least[2], leastAt[2];
+	int shortFrames[2];
+	int frames, energy;
+	double worst;
+	long swaps, pauses, noRoom, cancels, asked;
+} AheadSeen;
+
+static void aheadSeenBegin(AheadSeen* s) {
+	*s = (AheadSeen){.least = {1000, 1000}, .energy = 100, .swaps = mapSwaps, .pauses = mapPauses, .noRoom = mapNoRoom, .cancels = mapCancels, .asked = net.rebuilds};
 }
 
-// Back and forth, turning at the worst moments, to the side as well.
-static bool aheadTurns(void) {
-	static const int LEGS[][2] = {{30, 0}, {-34, 0}, {40, 0}, {-20, 0}, {25, 0}, {-60, 0}, {60, 0}, {0, 0}, {-45, 0}};
-	net_command(&net, "tele 3200 3525 0");
-	gameFrames(3000);
-	waitForMap(60000);
-	int least = 1000, most = 0, frames = 0, bad = 0;
-	long swaps = mapSwaps, cancels = mapCancels, pauses = mapPauses;
-	double worst = 0;
-	for (u32 i = 0; i < sizeof(LEGS) / sizeof(LEGS[0]); i++) {
-		int toX = net_world_x(&net) + LEGS[i][0], toY = net_world_y(&net) + LEGS[i][1];
-		long start = nowMs(), asked = 0;
-		while (nowMs() - start < (LEGS[i][0] ? 25000 : 12000)) {
-			int dx = toX - net_world_x(&net), dy = toY - net_world_y(&net);
-			if (LEGS[i][0] && abs(dx) + abs(dy) <= 2) break;
-			if (LEGS[i][0] && (u32)nowMs() - (u32)asked > 1500) {
-				net_walk(&net, net_world_x(&net) + (dx > 18 ? 18 : dx < -18 ? -18 : dx), toY, true);
-				asked = nowMs();
-			}
-			u64 tick = svcGetSystemTick();
-			gameFrames(1);
-			double ms = (svcGetSystemTick() - tick) / (double)CPU_TICKS_PER_MSEC;
-			if (ms > worst) worst = ms;
-			int left = landLeft(1, 0), other = landLeft(-1, 0);
-			if (other < left) left = other;
-			if (left < least) least = left;
-			if (left < RADII[radiusIndex]) bad++;
-			frames++;
-		}
-		most = i + 1;
+static void aheadFrame(AheadSeen* s, int left) {
+	u64 tick = svcGetSystemTick();
+	gameFrames(1);
+	double ms = (svcGetSystemTick() - tick) / (double)CPU_TICKS_PER_MSEC;
+	if (ms > s->worst) s->worst = ms;
+	int part = mapSwaps > s->swaps;
+	s->frames++;
+	if (left < RADII[radiusIndex]) s->shortFrames[part]++;
+	if (left < s->least[part]) {
+		s->least[part] = left;
+		s->leastAt[part] = net_world_x(&net);
 	}
-	bool ok = least >= RADII[radiusIndex] - 4 && mapPauses == pauses; // someone who never stops turning may outrun it a little
-	fprintf(testOut, "ahead turns ok=%d legs=%d least_left=%d short_frames=%d of %d swaps=%ld cancels=%ld worst_frame=%.0f at=%d,%d\n", ok, most, least, bad, frames, mapSwaps - swaps, mapCancels - cancels, worst, net_world_x(&net), net_world_y(&net));
+	if (net.runEnergy < s->energy) s->energy = net.runEnergy;
+}
+
+// Puts the player somewhere at rest, able to run, in the middle of a map made just now, so that every run starts alike.
+// from must be too far away for the map there to do.
+static bool aheadReady(int from, int x) {
+	char command[40];
+	for (int i = 0; i < 3; i++) {
+		net_command(&net, "ov rested"); // on the test server: no way left to go, and all of the energy
+		gameFrames(1300);
+		snprintf(command, sizeof(command), "tele %d 3525 0", from);
+		net_command(&net, command);
+		gameFrames(3000);
+		waitForMap(60000);
+		long pauses = mapPauses;
+		snprintf(command, sizeof(command), "tele %d 3525 0", x);
+		net_command(&net, command);
+		gameFrames(3000);
+		waitForMap(60000);
+		net_command(&net, "ov rested");
+		gameFrames(5000); // so that it counts as standing still, and the characters are there
+		waitForMap(60000);
+		mapUsualMs = AHEAD_SLOW_MS;
+		mapTight = false;
+		mapRefusedAt = -1;
+		if (net_world_x(&net) == x && net_world_y(&net) == 3525 && net.runEnergy >= 99 && !wayX && !wayY && mapPauses == pauses + 1 && landLeft(1, 0) >= 48 && landLeft(-1, 0) >= 48) return true;
+		fprintf(testOut, "ahead not ready at=%d,%d wanted=%d energy=%d way=%d,%d paused=%ld left=%d,%d\n", net_world_x(&net), net_world_y(&net), x, net.runEnergy, wayX, wayY, mapPauses - pauses, landLeft(-1, 0), landLeft(1, 0));
+	}
+	return false;
+}
+
+// Runs to a place, and returns the ms it took. Gives up after a while.
+static long aheadGo(AheadSeen* s, int toX, int most, bool eitherWay) {
+	long start = nowMs(), asked = start - 5000;
+	int way = toX > net_world_x(&net) ? 1 : -1;
+	while (nowMs() - start < most && abs(toX - net_world_x(&net)) > 2) {
+		int dx = toX - net_world_x(&net);
+		if (nowMs() - asked > 1500) {
+			net_walk(&net, net_world_x(&net) + (dx > 18 ? 18 : dx < -18 ? -18 : dx), 3525, true);
+			asked = nowMs();
+		}
+		int left = landLeft(way, 0);
+		if (eitherWay && landLeft(-way, 0) < left) left = landLeft(-way, 0);
+		aheadFrame(s, left);
+	}
+	return nowMs() - start;
+}
+
+// Whether what was seen says anything: someone who walked, or was held up, needs less land.
+static bool aheadFair(int went, long ms) {
+	return went > 0 && ms / went < 345; // running is 300, and it takes a moment to set off
+}
+
+static int aheadUnfair = 0;
+
+static bool aheadRun(const char* name, int fromX, int toX) {
+	if (!aheadReady(toX, fromX)) {
+		aheadUnfair++;
+		fprintf(testOut, "ahead %s view=%d unfair start\n", name, RADII[radiusIndex]);
+		return true;
+	}
+	AheadSeen s;
+	int startLeft = landLeft(toX > fromX ? 1 : -1, 0);
+	aheadSeenBegin(&s);
+	long ms = aheadGo(&s, toX, 150000, false);
+	int went = abs(net_world_x(&net) - fromX), most = abs(toX - fromX);
+	bool fair = went >= most - 2 && aheadFair(went, ms);
+	if (!fair) aheadUnfair++;
+	int view = RADII[radiusIndex];
+	bool ok = s.shortFrames[1] == 0 && s.least[1] >= view && mapPauses == s.pauses;
+	fprintf(testOut, "ahead %s view=%d fair=%d ok=%d start_left=%d first_least=%d first_short=%d least=%d at=%d short=%d frames=%d went=%d tile_ms=%ld energy=%d swaps=%ld cancels=%ld asked=%ld pauses=%ld no_room=%ld worst_frame=%.0f corrupt=%ld\n", name, view, fair, ok, startLeft,
+		s.least[0], s.shortFrames[0], s.least[1], s.leastAt[1], s.shortFrames[1], s.frames, went, ms / (went ? went : 1), s.energy, mapSwaps - s.swaps, mapCancels - s.cancels, net.rebuilds - s.asked, mapPauses - s.pauses, mapNoRoom - s.noRoom, s.worst, meshCorrupt);
 	fflush(testOut);
-	return ok;
+	return ok || !fair;
+}
+
+// Back and forth, turning at the worst moments. The places are fixed, since where one turns decides which maps are made.
+static bool aheadTurns(void) {
+	static const int TO[] = {3230, 3196, 3236, 3216, 3241, 3181, 3241, 0, 3196};
+	int view = RADII[radiusIndex], went = 0;
+	if (!aheadReady(3085, 3200)) {
+		aheadUnfair++;
+		fprintf(testOut, "ahead turns view=%d unfair start\n", view);
+		return true;
+	}
+	AheadSeen s;
+	aheadSeenBegin(&s);
+	long ms = 0;
+	for (u32 i = 0; i < sizeof(TO) / sizeof(TO[0]); i++) {
+		if (!TO[i]) {
+			for (long t = nowMs(); nowMs() - t < 12000;) aheadFrame(&s, landLeft(1, 0) < landLeft(-1, 0) ? landLeft(1, 0) : landLeft(-1, 0));
+			continue;
+		}
+		int from = net_world_x(&net);
+		ms += aheadGo(&s, TO[i], 30000, true);
+		went += abs(net_world_x(&net) - from);
+	}
+	bool fair = s.energy > 0 && went > 250; // each turn costs a step, so the time says less here
+	if (!fair) aheadUnfair++;
+	int least = s.least[0] < s.least[1] ? s.least[0] : s.least[1];
+	bool ok = least >= view - 4 && mapPauses == s.pauses; // someone who never stops turning may outrun it a little
+	fprintf(testOut, "ahead turns view=%d fair=%d ok=%d least=%d at=%d short=%d frames=%d went=%d tile_ms=%ld energy=%d swaps=%ld cancels=%ld pauses=%ld no_room=%ld worst_frame=%.0f\n", view, fair, ok, least, s.least[0] < s.least[1] ? s.leastAt[0] : s.leastAt[1],
+		s.shortFrames[0] + s.shortFrames[1], s.frames, went, ms / (went ? went : 1), s.energy, mapSwaps - s.swaps, mapCancels - s.cancels, mapPauses - s.pauses, mapNoRoom - s.noRoom, s.worst);
+	fflush(testOut);
+	return ok || !fair;
 }
 
 static void pretendChange(int kind, int worldX, int worldY, int shape, int id) {
@@ -148,11 +199,17 @@ static bool aheadChanges(void) {
 }
 
 static bool aheadFocusTest(void) {
-	bool changes = aheadChanges();
+	bool ok = aheadChanges();
+	int was = radiusIndex;
 	mapTestLeastMs = AHEAD_SLOW_MS;
-	bool ok = aheadRun("east", 3140, 3525, 3255, 3525);
-	ok &= aheadRun("west", 3255, 3525, 3085, 3525);
-	ok &= aheadTurns();
+	for (int i = 0; i < 4; i++) { // both view distances in turn, so that whatever changes with time touches both
+		radiusIndex = 1 + i % 2;
+		ok &= aheadRun("east", 3140, 3255);
+		ok &= aheadRun("west", 3255, 3135); // further on there is something in the way
+		if (i < 2) ok &= aheadTurns();
+	}
 	mapTestLeastMs = 0;
-	return ok && changes && meshCorrupt == 0 && guardDamage == 0;
+	radiusIndex = was;
+	fprintf(testOut, "ahead unfair=%d\n", aheadUnfair);
+	return ok && aheadUnfair <= 2 && meshCorrupt == 0 && guardDamage == 0;
 }

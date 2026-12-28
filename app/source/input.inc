@@ -626,6 +626,23 @@ static void leavePerson(void) {
 	panelDirty = true;
 }
 
+// The pen with the rats under Tutorial Island. Its instructor can be talked to through the fence, and after that the server
+// keeps the gate shut, also for the one who is still inside. PEN_BAR is how full the bar of progress is before that talk.
+#define PEN_TUTOR 944
+#define PEN_BAR_VARP 406
+#define PEN_BAR 15
+
+static bool insidePen(int x, int y) {
+	static const s16 LAST_X[] = {3104, 3105, 3106, 3106, 3108, 3109, 3109, 3110, 3110, 3110, 3110, 3109, 3108, 3105}; // from y 9510 on
+	return y >= 9510 && y < 9510 + (int)(sizeof(LAST_X) / sizeof(LAST_X[0])) && x >= 3096 && x <= LAST_X[y - 9510];
+}
+
+static bool penWouldLock(int npc, int option) {
+	if (npc != PEN_TUTOR || net.varps[PEN_BAR_VARP] != PEN_BAR || !insidePen(net_world_x(&net), net_world_y(&net))) return false;
+	const NpcDef* d = npcShown(npc);
+	return d && option >= 0 && option < 5 && d->ops[option] && strcasecmp(d->ops[option], "Talk-to") == 0;
+}
+
 static void runEntryNow(const MenuEntry* e) {
 	if (e->kind == ENTRY_GROUND_TAG || e->kind == ENTRY_GROUND_HIDE) {
 		groundMark(e->object, e->kind == ENTRY_GROUND_HIDE);
@@ -698,6 +715,10 @@ static void runEntryNow(const MenuEntry* e) {
 		// It may have left while the menu was open.
 		for (int i = 0; i < net.npcCount; i++) {
 			if (net.npcs[i].index != e->object) continue;
+			if (penWouldLock(net.npcs[i].type, e->option)) {
+				net_say(&net, "Leave the pen by the gate first, then talk to him.");
+				break;
+			}
 			approachNpc(e->object);
 			net_npc_action(&net, e->option, e->object);
 			actionsSent++;

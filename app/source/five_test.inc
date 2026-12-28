@@ -467,3 +467,48 @@ static bool tutorialTabsTest(void) {
 	fprintf(testOut, "tutorial steps=%d passed=%d flashed=%d hints=%d folds=%d strays=%d\n", count, passed, flashed, hints, folds, strays);
 	return noMouse && folds && strays == 0 && passed == count && flashed >= count - 3;
 }
+
+// The rat pen under Tutorial Island: talking to its instructor from inside would lock the player in, so nothing may be sent
+// there, and from outside it has to work. Needs a new account and a server with the instructor and the rats.
+static int penStage(void) {
+	overCommand("ov stage", 1200);
+	const char* at = strstr(net.lastMessage, "stage ");
+	return at ? atoi(at + 6) : -1;
+}
+
+static bool penTalk(int x, int y, int* sent, int* stage) {
+	char text[40];
+	overCommand("ov tut 53", 2000);
+	snprintf(text, sizeof(text), "tele %d %d 0", x, y);
+	overCommand(text, 6000);
+	for (int i = 0; i < net.npcCount; i++) {
+		if (net.npcs[i].type != PEN_TUTOR) continue;
+		MenuEntry e = {.kind = ENTRY_NPC, .object = net.npcs[i].index};
+		long before = actionsSent;
+		runEntry(&e);
+		*sent = (int)(actionsSent - before);
+		gameFrames(7000);
+		bool talks = dialogActive() && !dialogIsHint();
+		for (int k = 0; k < 10 && dialogActive() && !dialogIsHint(); k++) {
+			dialogPressFirst();
+			gameFrames(1300);
+		}
+		*stage = penStage();
+		fprintf(testOut, "pen from %d,%d inside=%d sent=%d talks=%d stage=%d at=%d,%d\n", x, y, insidePen(x, y), *sent, talks, *stage, net_world_x(&net), net_world_y(&net));
+		return true;
+	}
+	fprintf(testOut, "pen: the instructor is not there\n");
+	return false;
+}
+
+static bool penTest(void) {
+	static const s16 INSIDE[][2] = {{3106, 9514}, {3107, 9514}, {3105, 9512}, {3110, 9518}, {3104, 9518}};
+	screenWait(DESIGN_SCREEN);
+	gameFrames(2500);
+	net_close_modal(&net);
+	int sent = 0, stage = 0, held = 0, count = sizeof(INSIDE) / sizeof(INSIDE[0]);
+	for (int i = 0; i < count; i++) if (penTalk(INSIDE[i][0], INSIDE[i][1], &sent, &stage) && sent == 0 && stage == 53) held++;
+	bool outside = penTalk(3111, 9518, &sent, &stage) && sent == 1 && stage == 54;
+	fprintf(testOut, "pen held=%d of %d outside=%d\n", held, count, outside);
+	return held == count && outside;
+}

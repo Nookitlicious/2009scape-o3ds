@@ -11,7 +11,6 @@
 #define BZ_GROUP_SIZE 50
 #define BZ_MAX_LEN 20
 #define BZ_MAX_SELECTORS 18002
-#define BZ_BLOCK 900000
 
 typedef struct {
 	const uint8_t* in;
@@ -75,12 +74,14 @@ typedef int (*BzSink)(void* to, const uint8_t* data, size_t size);
 
 // With a sink, out is only room for a piece of the output, and outSize is how much that is.
 static int bunzip(const uint8_t* in, size_t inSize, uint8_t* out, size_t outSize, BzSink sink, void* to) {
-	const uint32_t blockRoom = sink ? BZ_SMALL_BLOCK : BZ_BLOCK;
+	// The game's files are all made with the smallest blocks, and a block is at most a quarter longer than what comes out of
+	// it. Asking for more than that fails while a map is built: there is no large piece of memory left in one stretch then.
+	const uint32_t blockRoom = sink || outSize >= BZ_SMALL_BLOCK ? BZ_SMALL_BLOCK : (uint32_t)(outSize + outSize / 4 + 8);
 	// Too big for the stack, and each thread needs its own.
 	static __thread uint8_t selectors[BZ_MAX_SELECTORS];
 	static __thread BzTable tables[BZ_MAX_GROUPS];
 	uint32_t* tt = malloc(sizeof(uint32_t) * blockRoom);
-	if (!tt) return -1;
+	if (!tt) return JS5_NO_MEMORY;
 	BitReader b = {in, inSize, 0, 0, 0, 0};
 	size_t written = 0;
 	int rc = -2;

@@ -1155,6 +1155,9 @@ int net_next_change(NetClient* c, NetLocChange* out) {
 
 static void read_loc_add(NetClient* c, In* b) {
 	int packed = g1add(b), coords = g1(b), id = g2add(b);
+	// The server puts object 0, which is nothing, where something is gone, and always as a piece of the ground. The piece
+	// that belongs there would go for it, such as a slab of a bridge. What is really gone is taken away by a message of its own.
+	if (packed >> 2 == 22 && (id == 0 || id == 0xFFFF)) return;
 	push_change(c, NET_CHANGE_ADD, (coords >> 4 & 7) + c->chunkX, (coords & 7) + c->chunkY, packed >> 2, packed & 3, id);
 	c->locAdds++;
 }
