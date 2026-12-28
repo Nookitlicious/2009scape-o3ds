@@ -4677,6 +4677,7 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "pad") == 0) ok = padTest();
 	if (strcmp(testFocus, "box") == 0) ok = boxTest();
 	if (strcmp(testFocus, "paws") == 0) ok = pawsTest();
+	if (strcmp(testFocus, "cancel") == 0) ok = cancelTest();
 	if (strcmp(testFocus, "bind") == 0) ok = bindTest();
 	if (strcmp(testFocus, "feedback") == 0) ok = feedbackTest();
 	if (strcmp(testFocus, "ground") == 0) ok = groundFocusTest();

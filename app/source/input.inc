@@ -20,6 +20,7 @@ static void pressControlsOpen(void);
 static void pressPluginsOpen(void);
 static void feedbackOpen(void);
 static void screenTurn(int way);
+static void closeWindow(void);
 #define PAPER_STEP 3 // pixels for each frame the button is down
 
 // The stored level that a floor is on at a tile. On bridges, and floors built like them, it is the one above.
@@ -1125,7 +1126,12 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 		listTouchCancel();
 		swapScreens();
 	}
-	if ((down & KEY_B) && castComponent >= 0) cancelCast();
+	// One thing for each press: a spell or an item that was chosen, and only then the window.
+	if (down & KEY_B) {
+		if (castComponent >= 0) cancelCast();
+		else if (usingSlot >= 0) cancelUse();
+		else if (online && !speedHeld) closeWindow();
+	}
 	const bool reading = online && (bookOpen() || paperMoves()), turning = online && pageTurns();
 	if (turning && (down & (KEY_DLEFT | KEY_DRIGHT))) screenTurn(down & KEY_DRIGHT ? 1 : -1);
 	if (reading && (held & (KEY_DUP | KEY_DDOWN))) paperMove(held & KEY_DDOWN ? PAPER_STEP : -PAPER_STEP);
@@ -1178,7 +1184,6 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 				panelDirty = true;
 			}
 		}
-		if ((down & KEY_B) && usingSlot >= 0) cancelUse();
 	}
 
 	if (speedHeld) {

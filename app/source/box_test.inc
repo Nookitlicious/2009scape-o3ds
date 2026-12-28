@@ -196,6 +196,87 @@ static void shutControls(void) {
 	gameFrames(200);
 }
 
+static bool windowShows(void) {
+	return pageActive() || guideActive() || journalActive() || screenFront();
+}
+
+static bool windowOpens(const char* command) {
+	net_command(&net, command);
+	for (int t = 0; t < 60 && !windowShows(); t++) gameFrames(100);
+	gameFrames(1000);
+	return windowShows();
+}
+
+static bool cancelShuts(void) {
+	long sent = actionsSent;
+	padKey(KEY_B);
+	for (int t = 0; t < 40 && windowShows(); t++) gameFrames(100);
+	return !windowShows() && actionsSent == sent + 1;
+}
+
+// Cancel closes the window that is open, but first whatever is in front of it or was chosen in it.
+static bool cancelTest(void) {
+	net_command(&net, "empty");
+	gameFrames(800);
+	net_command(&net, "item 1511 3");
+	gameFrames(1000);
+	long sent = actionsSent;
+	padKey(KEY_B);
+	bool nothing = actionsSent == sent && !windowShows();
+
+	bool bank = windowOpens("bank") && pageKind == PAGE_BANK;
+	tapPageButton(0);
+	bank = bank && pageMenuPick(pageFind(1511), "Deposit-1");
+	gameFrames(1200);
+	tapPageButton(0);
+	gameFrames(500);
+	bank = bank && pageMenuPick(pageFind(1511), "Move") && bankMoving >= 0;
+	sent = actionsSent;
+	padKey(KEY_B);
+	bool put = bankMoving < 0 && pageActive() && actionsSent == sent;
+	int x, y;
+	pagePlace(pageFind(1511), &x, &y);
+	holdFor(x + 20, y + 18, BAG_HOLD_MS + 300, 0);
+	gameFrames(200);
+	bool list = menuOpen;
+	padKey(KEY_B);
+	gameFrames(500);
+	list = list && !menuOpen && pageActive() && actionsSent == sent;
+	bank = bank && cancelShuts();
+
+	bool deposit = windowOpens("iface 11") && screenFront();
+	boxShot(GFX_BOTTOM, "cancel_deposit");
+	deposit = deposit && cancelShuts();
+	swapScreens();
+	bool swapped = windowOpens("bank") && cancelShuts();
+	swapScreens();
+
+	openControls();
+	bool controls = pageKind == PAGE_CONTROLS;
+	padKey(KEY_B);
+	gameFrames(200);
+	controls = controls && !pageActive();
+	bindSet(4, 5); // Cancel on X
+	bool moved = windowOpens("bank");
+	padKey(KEY_B);
+	gameFrames(1000);
+	moved = moved && pageActive();
+	padKey(KEY_X);
+	for (int t = 0; t < 40 && pageActive(); t++) gameFrames(100);
+	moved = moved && !pageActive();
+	bindsReset();
+	bindsSave();
+
+	openTab(TAB_BAG);
+	gameFrames(300);
+	tapSlot(findInBag(1511));
+	bool chosen = usingSlot >= 0;
+	padKey(KEY_B);
+	chosen = chosen && usingSlot < 0;
+	fprintf(testOut, "cancel nothing=%d bank=%d put=%d list=%d deposit=%d swapped=%d controls=%d moved=%d chosen=%d\n", nothing, bank, put, list, deposit, swapped, controls, moved, chosen);
+	return nothing && bank && put && list && deposit && swapped && controls && moved && chosen;
+}
+
 static bool bindIs(int action, u32 key) {
 	return BINDS[binds[action]].key == key;
 }

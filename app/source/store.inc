@@ -585,6 +585,18 @@ static bool runPage(const void* entry) {
 	return true;
 }
 
+// What the page's own Close button does, which declines a trade or a duel.
+static void closePage(void) {
+	if (pageHasType()) {
+		pageTypeClose();
+		return;
+	}
+	if (pageKind == PAGE_TRADE) net_button(&net, 335, 18);
+	else if (pageKind == PAGE_TRADE_CONFIRM) net_button(&net, 334, 21);
+	else net_close_modal(&net);
+	actionsSent++;
+}
+
 static bool pressPage(int x, int y, int width) {
 	if (!pageActive() || !mapVisible() || dialogActive()) return false;
 	if (pageKind == PAGE_TRADE_CONFIRM) {
@@ -596,13 +608,7 @@ static bool pressPage(int x, int y, int width) {
 	}
 	if (pageIsDuel() && pressDuel(x, y, width)) return true;
 	if (y < PAGE_BUTTON_Y && x >= width - CLOSE_W - 2) {
-		if (pageHasType()) {
-			pageTypeClose();
-			return true;
-		}
-		if (pageKind == PAGE_TRADE) net_button(&net, 335, 18);
-		else net_close_modal(&net);
-		actionsSent++;
+		closePage();
 		return true;
 	}
 	if (pageHasType() && (y < PAGE_TOP || !pageTypeScrolls())) {
