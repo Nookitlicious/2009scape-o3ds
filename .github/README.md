@@ -4,7 +4,29 @@ This page lists the changes being prepared for the version after 1.3.2-beta. The
 
 | Change | Kind | Status |
 | --- | --- | --- |
+| [Prayer and attack style tooltips](#prayer-and-attack-style-tooltips) | New feature | Finished and tried on a New 3DS XL |
+| [Cancel closes windows](#cancel-closes-windows) | Improvement | Finished and tried on a New 3DS XL |
+| [Cursor speed](#cursor-speed) | New setting | Finished and tried on a New 3DS XL |
+| [FPS limit](#fps-limit) | New setting | Finished, tested in an emulator |
 | [Old 3DS version](#old-3ds-version) | Separate build | In progress, no date |
+
+## New features and improvements
+
+### Prayer and attack style tooltips
+
+Hold the stylus on a prayer or a button on the Combat tab to see what it does. With the screens swapped, rest the cursor on it instead. Holding never presses the button. To make that possible, the buttons on the Combat tab now act when you lift the stylus, not when you touch the screen.
+
+### Cancel closes windows
+
+The Cancel button (B, unless you changed it) now closes the open window, such as the bank or a shop, just like its Close button. If a menu is open, or you have chosen a spell or an item, it cancels that first. Press it again to close the window. In a trade or a duel, it declines. Conversations that are waiting for your answer stay open.
+
+### Cursor speed
+
+The Controls page has a new slider for the speed of the cursor, from 10% to 100%. It starts at 65%, which is the old speed at 40 FPS. The cursor also moves at the same speed at any frame rate now. Before, it slowed down whenever the game did.
+
+### FPS limit
+
+The Graphics page has a new setting that limits the frame rate to any number from 10 to 60. It is off unless you turn it on.
 
 ## Planned
 
