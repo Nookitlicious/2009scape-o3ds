@@ -1219,7 +1219,7 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 				buildWornMenu(wornSlotAt(touch.px, touch.py, 320));
 				touchPending = true;
 				touchStart = nowMs();
-			} else if (!listTouchBegin(touch.px, touch.py, 320)) {
+			} else if (!panelTipTouchBegin(touch.px, touch.py) && !listTouchBegin(touch.px, touch.py, 320)) {
 				pressPanel(touch.px, touch.py, 320);
 			}
 		}
@@ -1227,6 +1227,8 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 		handleWorldMapTouch(held, touch);
 	} else if (screenTouching()) {
 		handleScreenTouch(held, touch);
+	} else if (panelTipTouching()) {
+		handlePanelTipTouch(held, touch);
 	} else if (listTouching()) {
 		handleListTouch(held, touch);
 	} else if (bagPressSlot >= 0) {

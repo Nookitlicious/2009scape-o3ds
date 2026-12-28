@@ -520,6 +520,7 @@ static bool listTouching(void) {
 
 static void listTouchCancel(void) {
 	listTouch.active = false;
+	panelTipCancel();
 }
 
 static void handleListTouch(u32 held, touchPosition touch) {

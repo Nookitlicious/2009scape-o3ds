@@ -341,6 +341,10 @@ static bool journalActive(void);
 static bool pressList(int x, int y, int width);
 static bool listTouchBegin(int x, int y, int width);
 static bool listTouching(void);
+static bool panelTipTouchBegin(int x, int y);
+static bool panelTipTouching(void);
+static void panelTipCancel(void);
+static void handlePanelTipTouch(u32 held, touchPosition touch);
 static void listTouchCancel(void);
 static void handleListTouch(u32 held, touchPosition touch);
 static int statsPlaceAt(int px, int py, int width);
@@ -933,6 +937,7 @@ end:
 #include "quests.inc"
 #include "social.inc"
 #include "tabs.inc"
+#include "paneltip.inc"
 #include "summon.inc"
 #include "menu.inc"
 #include "quit.inc"

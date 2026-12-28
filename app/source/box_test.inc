@@ -587,3 +587,132 @@ static bool speedTest(void) {
 	fprintf(testOut, "speed came=%d same=%d wrong=%d drag=%d page=%d saved=%d above=%d went=%d\n", came, same, wrong, drag, page, saved, above, went);
 	return came && same && !wrong && drag && page && saved && above && went;
 }
+
+// The boxes that say what prayers and attack styles do. Holding must never press, and a tap still must.
+static bool tipsHas(const char* text) {
+	for (int i = 0; i < panelTip.count; i++) if (strstr(panelTip.lines[i], text)) return true;
+	return false;
+}
+
+static void tipsShow(int component, const char* name) {
+	panelTipSet(component);
+	fprintf(testOut, "tip %s:", name);
+	for (int i = 0; i < panelTip.count; i++) fprintf(testOut, " [%s]", panelTip.lines[i]);
+	fprintf(testOut, "\n");
+}
+
+static bool tipsHold(int x, int y, const char* shot) {
+	touchPosition touch = {(u16)x, (u16)y};
+	handleInput(KEY_TOUCH, KEY_TOUCH, touch, NO_PAD);
+	bool early = panelTip.component >= 0;
+	for (u32 start = (u32)nowMs(); (u32)nowMs() - start < PANEL_TIP_HOLD_MS + 1000;) {
+		handleInput(0, KEY_TOUCH, touch, NO_PAD);
+		frameTick(16.7, testScene);
+	}
+	char path[96];
+	snprintf(path, sizeof(path), AUTOTEST_DIR "autotest_tips_%s.bmp", shot);
+	capture(GFX_BOTTOM, path);
+	return !early && panelTip.component >= 0;
+}
+
+static void tipsLift(void) {
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+	gameFrames(300);
+}
+
+static bool tipsTest(void) {
+	int x, y, w;
+	overHome();
+	if (gameOnBottom) swapScreens();
+	net_command(&net, "setlevel prayer 99");
+	gameFrames(900);
+	openTab(TAB_PRAYER);
+	gameFrames(900);
+	for (int i = 0; i < gridCount; i++) tipsShow(gridCells[i].component, "prayer");
+	panelTipSet(-1);
+	bool prayer = gridCount == PRAYER_TIP_COUNT, tapped;
+	static const int CELLS[6] = {0, 8, 17, 23, 24, 26};
+	long sent = actionsSent;
+	for (int i = 0; i < 6; i++) {
+		char name[16];
+		snprintf(name, sizeof(name), "prayer%d", i);
+		gridPlace(CELLS[i], 320, &x, &y);
+		prayer = tipsHold(x + 17, y + 17, name) && panelTip.component == gridCells[CELLS[i]].component && prayer;
+		tipsLift();
+		prayer = prayer && panelTip.component < 0;
+	}
+	// The stylus goes on to the next, and the box with it.
+	gridPlace(0, 320, &x, &y);
+	prayer = tipsHold(x + 17, y + 17, "slide") && tipsHas("+5% Defence") && prayer;
+	touchPosition next = {(u16)(x + 17 + PRAYER_CELL), (u16)(y + 17)};
+	handleInput(0, KEY_TOUCH, next, NO_PAD);
+	prayer = prayer && tipsHas("+5% Strength");
+	tipsLift();
+	prayer = prayer && actionsSent == sent;
+	gridPlace(0, 320, &x, &y);
+	holdFor(x + 17, y + 17, 60, 0);
+	tapped = actionsSent == sent + 1 && panelTip.component < 0;
+	gameFrames(900);
+	tapped = tapped && gridCells[0].lit;
+	holdFor(x + 17, y + 17, 60, 0);
+	gameFrames(900);
+	tapped = tapped && !gridCells[0].lit;
+
+	static const int WEAPONS[4] = {1321, 4151, 841, 1379}; // scimitar, whip with its special attack, bow, staff
+	bool styles = true;
+	for (int k = 0; k < 4; k++) {
+		char text[48];
+		net_command(&net, "empty");
+		gameFrames(700);
+		snprintf(text, sizeof(text), "item %d 1", WEAPONS[k]);
+		net_command(&net, text);
+		gameFrames(1300);
+		int slot = findInBag(WEAPONS[k]);
+		if (slot >= 0) net_item_action(&net, 1, BAG_INTERFACE, WEAPONS[k], slot);
+		gameFrames(1800);
+		openTab(TAB_COMBAT);
+		gameFrames(1300);
+		for (int i = 0; i < combatButtonCount; i++) {
+			tipsShow(combatButtons[i].component, combatButtons[i].label);
+			styles = styles && panelTip.count >= 2;
+		}
+		panelTipSet(-1);
+		sent = actionsSent;
+		for (int i = 0; i < combatButtonCount; i += k == 1 ? 1 : 3) {
+			snprintf(text, sizeof(text), "style%d_%d", k, i);
+			combatPlace(i, 320, &x, &y, &w);
+			styles = tipsHold(x + w / 2, y + 12, text) && styles;
+			tipsLift();
+		}
+		styles = styles && actionsSent == sent && panelTip.component < 0;
+	}
+	combatPlace(1, 320, &x, &y, &w);
+	sent = actionsSent;
+	holdFor(x + w / 2, y + 12, 60, 0);
+	tapped = tapped && actionsSent == sent + 1;
+
+	// The cursor, with the panel above.
+	openTab(TAB_PRAYER);
+	swapScreens();
+	cursorTo(200, 215); // clear of the prayers
+	gameFrames(900);
+	sent = actionsSent;
+	gridPlace(19, 400, &x, &y);
+	cursorTo(x + 17, y + 17);
+	bool hover = panelTip.component < 0;
+	gameFrames(1300);
+	bool rested = panelTip.component == gridCells[19].component && actionsSent == sent;
+	capture(GFX_TOP, AUTOTEST_DIR "autotest_tips_hover.bmp");
+	padKey(KEY_A);
+	gameFrames(900);
+	bool pressed = actionsSent == sent + 1 && gridCells[19].lit;
+	padKey(KEY_A);
+	gameFrames(500);
+	cursorTo(200, 215);
+	bool left = panelTip.component < 0;
+	swapScreens();
+	fprintf(testOut, "tips waits=%d rested=%d pressed=%d left=%d\n", hover, rested, pressed, left);
+	hover = hover && rested && pressed && left;
+	fprintf(testOut, "tips prayer=%d styles=%d tapped=%d hover=%d\n", prayer, styles, tapped, hover);
+	return prayer && styles && tapped && hover;
+}

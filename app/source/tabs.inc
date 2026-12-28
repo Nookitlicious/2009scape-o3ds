@@ -564,10 +564,12 @@ static void pressLogout(void) {
 }
 
 static void updateSummon(void);
+static void panelTipHover(void);
 
 // Runs once per frame while the tab is showing.
 static void updateTabs(void) {
 	updateSummon();
+	panelTipHover();
 	if (!mapVisible()) return;
 	followTabs();
 	int width = gameOnBottom ? 400 : 320;
