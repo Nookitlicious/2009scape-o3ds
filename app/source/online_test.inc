@@ -4674,6 +4674,7 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "shadow") == 0 || strcmp(testFocus, "walls") == 0) ok = shadowTest();
 	if (strcmp(testFocus, "fps") == 0) ok = fpsTest();
 	if (strcmp(testFocus, "speed") == 0) ok = speedTest();
+	if (strcmp(testFocus, "dragview") == 0) ok = turnTest();
 	if (strcmp(testFocus, "pad") == 0) ok = padTest();
 	if (strcmp(testFocus, "box") == 0) ok = boxTest();
 	if (strcmp(testFocus, "paws") == 0) ok = pawsTest();

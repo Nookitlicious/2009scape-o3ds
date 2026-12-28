@@ -975,6 +975,57 @@ static void pressGame(int x, int y, int width) {
 static bool touchPending = false;
 static long touchStart;
 
+// ---- the stylus turning the view ----
+
+// The scene goes along with the stylus: to the side it turns, and pulling it down looks at it more from above.
+#define VIEW_DRAG_PIXELS 8        // as in the bag, so that a shaky tap stays a tap
+#define VIEW_DRAG_TURN 0.01f      // radians for each pixel, which is half a turn from one side of the screen to the other
+#define VIEW_DRAG_TILT 0.005f
+#define VIEW_DRAG_LEAP 80         // further than a stylus goes in a frame, so it is noise or the game stood still meanwhile
+
+static bool viewDragging = false;
+static int viewDragX, viewDragY;         // where it was last, or before it is a drag, where it came down
+static int viewDragWaitX, viewDragWaitY; // the last step, which waits for the next sample
+static int viewDragFar;                  // samples in a row that were far enough to be a drag
+
+static void viewDragBegin(int x, int y) {
+	viewDragging = false;
+	viewDragX = x;
+	viewDragY = y;
+	viewDragFar = 0;
+}
+
+// Whether this press has become a drag, which then is no tap and no long press any more.
+static bool viewDragStarts(touchPosition touch) {
+	if (!prefs[PREF_DRAG_VIEW] || !gameOnBottom || (touch.px == 0 && touch.py == 0)) return false;
+	const int dx = touch.px - viewDragX, dy = touch.py - viewDragY;
+	viewDragFar = dx * dx + dy * dy >= VIEW_DRAG_PIXELS * VIEW_DRAG_PIXELS ? viewDragFar + 1 : 0;
+	if (viewDragFar < 2) return false; // one bad sample is not a drag
+	viewDragX = touch.px; // from here on, so that the view does not jump
+	viewDragY = touch.py;
+	viewDragWaitX = viewDragWaitY = 0;
+	return viewDragging = true;
+}
+
+// Every step is taken one sample late, so that the last one is never taken: that one is often wrong, as the stylus lifts.
+static void viewDragFollow(u32 held, touchPosition touch) {
+	if (!(held & KEY_TOUCH) || !gameOnBottom) {
+		viewDragging = false;
+		return;
+	}
+	if (touch.px == 0 && touch.py == 0) return;
+	if (viewDragWaitX) {
+		yaw += viewDragWaitX * VIEW_DRAG_TURN;
+		panelDirty = true; // the map turns too
+	}
+	if (viewDragWaitY) cameraTiltBy(viewDragWaitY * VIEW_DRAG_TILT);
+	viewDragWaitX = touch.px - viewDragX;
+	viewDragWaitY = touch.py - viewDragY;
+	if (abs(viewDragWaitX) > VIEW_DRAG_LEAP || abs(viewDragWaitY) > VIEW_DRAG_LEAP) viewDragWaitX = viewDragWaitY = 0;
+	viewDragX = touch.px;
+	viewDragY = touch.py;
+}
+
 // Dropping it outside the grid or back on itself does nothing, which is how to change your mind.
 static void bagDrop(int from, int to) {
 	bagDragging = false;
@@ -1196,6 +1247,7 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 			// so they describe what was under the stylus even if an NPC then walks away.
 			touchPending = online && !net.inLobby && !rulesPress(touch.px, touch.py) && !hintPress(touch.px, touch.py) && !swapPress(touch.px, touch.py);
 			if (touchPending) buildMenu(touch.px, touch.py, 320);
+			viewDragBegin(touch.px, touch.py);
 			touchStart = nowMs();
 		} else if (!worldMapTouchBegin(touch.px, touch.py) && !screenTouchBegin(touch.px, touch.py)) {
 			// A bag slot works like the game view: a tap does the top option and a long press shows them all.
@@ -1233,10 +1285,14 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 		handleListTouch(held, touch);
 	} else if (bagPressSlot >= 0) {
 		handleBagPress(held, touch);
+	} else if (viewDragging) {
+		viewDragFollow(held, touch);
 	} else if (touchPending) {
 		if (!(held & KEY_TOUCH)) {
 			touchPending = false;
 			if (menuEntries[0].kind != ENTRY_CANCEL) runEntry(&menuEntries[0]);
+		} else if (viewDragStarts(touch)) {
+			touchPending = false;
 		} else if ((u32)nowMs() - (u32)touchStart >= LONG_PRESS_MS) {
 			touchPending = false;
 			groupMenu();

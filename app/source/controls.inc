@@ -7,8 +7,10 @@ static const struct {
 	bool shows; // the setting is kept as what is taken away
 } CONTROL_SWITCHES[] = {
 	{"Swap button", PREF_NO_SWAP, true}, {"Health", PREF_NO_HEALTH, true}, {"Prayer", PREF_NO_PRAYER, true},
+	{"Drag scrolling", PREF_DRAG_VIEW, false},
 };
-#define CONTROL_SWITCH_COUNT 3
+#define CONTROL_SHOWN_COUNT 3 // the first ones, which are about what is on the game
+#define CONTROL_DRAG_VIEW 3
 #define CONTROL_RESET 50 // what controlsLay calls it, and the first action
 #define CONTROL_SPEED 40
 #define CONTROL_BIND 100
@@ -22,6 +24,7 @@ static const struct {
 	{"TAP", "Click", "Walk, talk, use, or whatever comes first there"},
 	{"HOLD", "Right click", "Choose Option: a list of all you can do there"},
 	{"DRAG or CP with @0", "Click and drag", "Move an item in the inventory. The stylus also drags lists"},
+	{"DRAG the game", "Arrow keys", "Turn and tilt the camera, with the game on the bottom screen and Drag scrolling on"},
 	{"CP", "Move the mouse", "Moves the cursor on the top screen"},
 	{"TAP compass", "Click the compass", "Face north. It is on the Map tab"},
 	{"START", "Close the window", "Quit, after asking first"},
@@ -266,6 +269,15 @@ static int controlsWords(u8* fb, int width, int x, int y, int room, const char* 
 	return high;
 }
 
+static void drawControlSwitch(u8* fb, int width, int y, int which) {
+	const int right = width - SCROLL_W - 6;
+	const bool on = controlOn(which);
+	skinCell(fb, width, 8, y, right - 8, CONTROL_SWITCH_H - 2, SKIN_PLAIN);
+	drawText(fb, width, 16, y + 8, CONTROL_SWITCHES[which].name, 255, 255, 255);
+	skinButton(fb, width, right - CONTROL_STATE_W - 2, y + 2, CONTROL_STATE_W, CONTROL_SWITCH_H - 6, on ? SKIN_YES : SKIN_NO);
+	drawText(fb, width, right - CONTROL_STATE_W - 2 + (CONTROL_STATE_W - textWidth(on ? "On" : "Off")) / 2, y + 8, on ? "On" : "Off", 255, 255, 255);
+}
+
 // Lays it out, and draws it if there is something to draw on. hitX and hitY are a press, for what can be changed: what
 // it was on goes into hit, the schemes as -1 and -2, the switches from 1, the reset and the actions. Returns the height.
 static int controlsLay(u8* fb, int width, int hitX, int hitY, int* hit) {
@@ -286,18 +298,18 @@ static int controlsLay(u8* fb, int width, int hitX, int hitY, int* hit) {
 	if (CONTROL_SEEN) drawSpeed(fb, width, CONTROL_Y);
 	if (hit && hitX >= 8 && hitX < right && hitY >= CONTROL_Y && hitY < CONTROL_Y + CONTROL_SWITCH_H - 2) *hit = CONTROL_SPEED;
 	at += CONTROL_SWITCH_H;
-	for (int i = 0; i < CONTROL_SWITCH_COUNT; i++) {
+	if (CONTROL_SEEN) drawHeading(fb, width, 8, CONTROL_Y + 9, "Camera");
+	at += CONTROL_HEAD_H;
+	if (CONTROL_SEEN) drawControlSwitch(fb, width, CONTROL_Y, CONTROL_DRAG_VIEW);
+	if (hit && hitX >= 8 && hitX < right && hitY >= CONTROL_Y && hitY < CONTROL_Y + CONTROL_SWITCH_H - 2) *hit = 1 + CONTROL_DRAG_VIEW;
+	at += CONTROL_SWITCH_H;
+	at += controlsWords(CONTROL_SEEN ? fb : NULL, width, 8, CONTROL_Y, right - 8, "Drag the game with the stylus to turn and tilt the camera. Only when it is on the bottom screen.", 200, 184, 150);
+	for (int i = 0; i < CONTROL_SHOWN_COUNT; i++) {
 		if (i == 0) {
 			if (CONTROL_SEEN) drawHeading(fb, width, 8, CONTROL_Y + 9, "Shown on the game");
 			at += CONTROL_HEAD_H;
 		}
-		if (CONTROL_SEEN) {
-			bool on = controlOn(i);
-			skinCell(fb, width, 8, CONTROL_Y, right - 8, CONTROL_SWITCH_H - 2, SKIN_PLAIN);
-			drawText(fb, width, 16, CONTROL_Y + 8, CONTROL_SWITCHES[i].name, 255, 255, 255);
-			skinButton(fb, width, right - CONTROL_STATE_W - 2, CONTROL_Y + 2, CONTROL_STATE_W, CONTROL_SWITCH_H - 6, on ? SKIN_YES : SKIN_NO);
-			drawText(fb, width, right - CONTROL_STATE_W - 2 + (CONTROL_STATE_W - textWidth(on ? "On" : "Off")) / 2, CONTROL_Y + 8, on ? "On" : "Off", 255, 255, 255);
-		}
+		if (CONTROL_SEEN) drawControlSwitch(fb, width, CONTROL_Y, i);
 		if (hit && hitX >= 8 && hitX < right && hitY >= CONTROL_Y && hitY < CONTROL_Y + CONTROL_SWITCH_H - 2) *hit = 1 + i;
 		at += CONTROL_SWITCH_H;
 	}

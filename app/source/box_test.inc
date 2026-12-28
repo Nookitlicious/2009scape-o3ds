@@ -588,6 +588,70 @@ static bool speedTest(void) {
 	return came && same && !wrong && drag && page && saved && above && went;
 }
 
+// The stylus dragged over the game. x and y are how far it goes, in steps of 10 frames.
+static void viewDrag(int x, int y) {
+	touchPosition touch = {160, 130};
+	handleInput(KEY_TOUCH, KEY_TOUCH, touch, NO_PAD);
+	for (int i = 1; i <= 10; i++) {
+		touch.px = (u16)(160 + x * i / 10);
+		touch.py = (u16)(130 + y * i / 10);
+		handleInput(0, KEY_TOUCH, touch, NO_PAD);
+	}
+	touch.px += 40; // noise as it lifts
+	handleInput(0, KEY_TOUCH, touch, NO_PAD);
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+}
+
+static bool turnTest(void) {
+	const int was = prefs[PREF_DRAG_VIEW];
+	const bool bottom = gameOnBottom;
+	prefs[PREF_DRAG_VIEW] = 0;
+	openControls();
+	gameFrames(500);
+	pageShot(AUTOTEST_DIR "autotest_drag_page.bmp");
+	bool page = pressControl(1 + CONTROL_DRAG_VIEW) && prefs[PREF_DRAG_VIEW] == 1;
+	prefs[PREF_DRAG_VIEW] = 0;
+	prefsLoad();
+	page = page && prefs[PREF_DRAG_VIEW] == 1;
+	shutControls();
+	if (!gameOnBottom) swapScreens();
+	gameFrames(1200);
+	yaw = 0;
+	pitch = 0.6f;
+	viewDrag(80, 0);
+	const float turned = yaw;
+	bool turn = turned > 0.4f && turned < 0.8f && pitch == 0.6f && !touchPending && !viewDragging && !menuOpen;
+	viewDrag(0, 60);
+	bool tilt = yaw == turned && pitch > 0.7f;
+	viewDrag(0, -100);
+	tilt = tilt && pitch < 0.6f;
+	float before = yaw, low = pitch;
+	viewDrag(3, 3); // a shaky tap
+	bool shaky = yaw == before && pitch == low;
+	pressAndHold(KEY_TOUCH, 160, 130);
+	bool hold = menuOpen && yaw == before;
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+	padKey(KEY_B);
+	prefs[PREF_DRAG_VIEW] = 0;
+	viewDrag(80, 40);
+	bool off = yaw == before && pitch == low;
+	prefs[PREF_DRAG_VIEW] = 1;
+	swapScreens();
+	gameFrames(1200);
+	viewDrag(80, 40); // the panel is there now
+	circlePosition right = {156, 0};
+	cursorTo(200, 120);
+	handleInput(KEY_A, KEY_A, NO_TOUCH, NO_PAD);
+	for (int i = 0; i < 10; i++) handleInput(0, KEY_A, NO_TOUCH, right);
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+	bool above = yaw == before && pitch == low;
+	if (gameOnBottom != bottom) swapScreens();
+	prefs[PREF_DRAG_VIEW] = was;
+	prefsSave();
+	fprintf(testOut, "drag page=%d turn=%d (%.2f) tilt=%d shaky=%d hold=%d off=%d above=%d\n", page, turn, turned, tilt, shaky, hold, off, above);
+	return page && turn && tilt && shaky && hold && off && above;
+}
+
 // The boxes that say what prayers and attack styles do. Holding must never press, and a tap still must.
 static bool tipsHas(const char* text) {
 	for (int i = 0; i < panelTip.count; i++) if (strstr(panelTip.lines[i], text)) return true;

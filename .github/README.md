@@ -4,6 +4,7 @@ This page lists the changes being prepared for the version after 1.3.2-beta. The
 
 | Change | Kind | Status |
 | --- | --- | --- |
+| [Drag scrolling](#drag-scrolling) | New setting | Finished and tried on a New 3DS XL |
 | [Prayer and attack style tooltips](#prayer-and-attack-style-tooltips) | New feature | Finished and tried on a New 3DS XL |
 | [Cancel closes windows](#cancel-closes-windows) | Improvement | Finished and tried on a New 3DS XL |
 | [Cursor speed](#cursor-speed) | New setting | Finished and tried on a New 3DS XL |
@@ -11,6 +12,10 @@ This page lists the changes being prepared for the version after 1.3.2-beta. The
 | [Old 3DS version](#old-3ds-version) | Separate build | In progress, no date |
 
 ## New features and improvements
+
+### Drag scrolling
+
+The Controls page has a new switch called Drag scrolling. With it on and the game on the bottom screen, drag the stylus over the game to turn and tilt the camera. Taps and long presses work as before. It is off unless you turn it on.
 
 ### Prayer and attack style tooltips
 
