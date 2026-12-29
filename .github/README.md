@@ -9,7 +9,7 @@ This page lists the changes being prepared for the version after 1.3.2-beta. The
 | [Cancel closes windows](#cancel-closes-windows) | Improvement | Finished and tried on a New 3DS XL |
 | [Cursor speed](#cursor-speed) | New setting | Finished and tried on a New 3DS XL |
 | [FPS limit](#fps-limit) | New setting | Finished and tried on a New 3DS XL |
-| [Map loading fixes](#map-loading-fixes) | Bug fix | Finished, tried in an emulator only |
+| [Map loading fixes](#map-loading-fixes) | Bug fix | Finished and tried on a New 3DS XL |
 | [Old 3DS version](#old-3ds-version) | Separate build | In progress, no date |
 
 ## New features and improvements
@@ -42,7 +42,7 @@ These came from looking into a report of the top screen turning white at the Gra
 
 - After many map changes, building the next map could fail even with enough memory free, because the free memory was in pieces that were too small. The map builder now reserves its memory once when the app starts.
 - If a map could not be built, the screen stayed empty until you entered another area. The app now tries again every 5 seconds.
-- After a short teleport while the next map was loading, the ground could be missing for a few seconds. If you land well outside the land that is loaded, the new map now loads straight away. Close to its edge, the ground can still be missing for a moment.
+- After a short teleport while the next map was loading, the ground could be missing for a few seconds. If no map that covers you is on its way, one now loads straight away.
 - If nothing of the world is drawn for 2 seconds, the app writes the details to its log and builds the map again.
 
 If your screen still turns white, please send a report with the log.

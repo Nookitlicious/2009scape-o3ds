@@ -3,6 +3,7 @@
 
 #define WATCH_EVERY_MS 500
 #define WATCH_BAD 4             // looks in a row before it counts
+#define WATCH_LONG 40            // and before a map that is already on the way is given up
 #define WATCH_AGAIN_MS 60000    // between two maps built for this
 #define WATCH_SAMPLES 16        // across and down
 
@@ -66,7 +67,7 @@ static void watchTick(bool sceneReady) {
 		watchBlanks++;
 		watchWrite("the picture is one colour", colour);
 	}
-	if (empties >= WATCH_BAD && !watchTestOnly && (!rebuiltAt || now - rebuiltAt >= WATCH_AGAIN_MS)) {
+	if (empties >= (mapThread && !mapDropping ? WATCH_LONG : WATCH_BAD) && !watchTestOnly && (!rebuiltAt || now - rebuiltAt >= WATCH_AGAIN_MS)) {
 		rebuiltAt = now;
 		watchRebuild = true;
 	}

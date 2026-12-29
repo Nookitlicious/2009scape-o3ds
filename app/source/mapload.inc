@@ -19,7 +19,6 @@
 #define MAP_RESTING_BYTES (384u * 1024) // and while the GPU waits for it
 #define MAP_HEAP_BUSY (17u * 1024 * 1024) // the builder needs up to 35 MB of the 56, holes included, so above this animations out of use are dropped first
 #define MAP_NO_MEMORY -31
-#define MAP_LOST 10 // tiles outside what is left of the map: further than anyone runs while the next one is made
 #define ANIMS_KEPT_MS 30000 // the others would only be read again, when there is the least room for it
 
 typedef struct {
@@ -515,13 +514,17 @@ static bool mapSameLand(void) {
 #define WAY_LEAST 3 // tiles in the 2.4 s these cover. Someone walking does 4
 static int wayX = 0, wayY = 0;
 static bool wayFast = false; // faster than anyone walks
+static bool wayJumped = false; // they were put somewhere else, and have not been seen on the map since
 
 static void wayUpdate(void) {
 	static int x[WAY_POINTS], y[WAY_POINTS], count = 0;
 	static u32 since = 0;
 	int nowX = net_world_x(&net), nowY = net_world_y(&net);
 	if (count && abs(nowX - x[0]) <= 8 && abs(nowY - y[0]) <= 8 && (u32)nowMs() - since < WAY_EVERY_MS) return;
-	if (count && (abs(nowX - x[0]) > 8 || abs(nowY - y[0]) > 8)) count = 0; // a teleport
+	if (count && (abs(nowX - x[0]) > 8 || abs(nowY - y[0]) > 8)) { // a teleport
+		count = 0;
+		wayJumped = true;
+	}
 	since = (u32)nowMs();
 	memmove(x + 1, x, sizeof(x) - sizeof(x[0]));
 	memmove(y + 1, y, sizeof(y) - sizeof(y[0]));
@@ -567,11 +570,15 @@ static bool mapHasPlayer(void) {
 	return mapLoaded && x >= keptMinX && y >= keptMinY && x <= keptMaxX && y <= keptMaxY;
 }
 
-// Whether they are so far from it that they must have been put there. A short teleport stays inside the server's area, so the
-// server names no new one, but the part of the map it leads to may have been cut away for the next map.
+// Whether they were put outside it, with no map on the way that has them on it. A short teleport stays inside the server's area,
+// so the server names no new one, but the part of the map it leads to may have been cut away for the next map. Someone who runs
+// off the end of the land is not lost: the next map is nearly there, and to begin again would only take longer.
 static bool mapPlayerLost(void) {
-	int x = net.localX + mapShiftX, y = net.localY + mapShiftY;
-	return x < keptMinX - MAP_LOST || y < keptMinY - MAP_LOST || x > keptMaxX + MAP_LOST || y > keptMaxY + MAP_LOST;
+	if (mapHasPlayer()) wayJumped = false;
+	if (!wayJumped) return false;
+	if (!mapThread || mapDropping || (mapJob->done && mapJob->rc != 0)) return true;
+	const int x = net_world_x(&net) - (mapJob->zoneX - 6) * 8, y = net_world_y(&net) - (mapJob->zoneY - 6) * 8, least = RADII[radiusIndex], last = SCENE_SIZE - 1;
+	return x < least || y < least || last - x < least || last - y < least;
 }
 
 // Moves the map on screen to the start of the pool a little at a time, so that the next can be built behind it without a pause.
