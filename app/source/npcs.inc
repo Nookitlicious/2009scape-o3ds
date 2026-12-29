@@ -1071,7 +1071,7 @@ static bool sphereVisible(float x, float y, float z, float r) {
 
 // ground is the height it stands at, in tiles.
 static void drawModelAt(const NpcModel* m, const void* pose, float x, float y, float ground, float angleUnits, const C3D_Mtx* mvp, float limit) {
-	if (!m->indexCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) return;
+	if (!m->indexCount || commandsUsed() > CMDBUF_LIMIT) return;
 	float px = x - targetX, pz = -y - targetZ;
 	if (sqrtf(px * px + pz * pz) > limit) return;
 	// Animation can reach beyond the resting shape.
@@ -1101,7 +1101,7 @@ static void drawModelAt(const NpcModel* m, const void* pose, float x, float y, f
 }
 
 static void drawModelPlaced(const NpcModel* m, const void* pose, const Placing* at, const C3D_Mtx* mvp, float limit) {
-	if (!m->indexCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) return;
+	if (!m->indexCount || commandsUsed() > CMDBUF_LIMIT) return;
 	float px = at->x - targetX, pz = -at->y - targetZ;
 	if (sqrtf(px * px + pz * pz) > limit) return;
 	// Turned any way, and with room for the animation to reach further.

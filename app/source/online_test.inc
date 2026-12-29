@@ -4650,6 +4650,7 @@ static bool effectsFocusTest(void) {
 #include "hover_test.inc"
 #include "feedback_test.inc"
 #include "ground_test.inc"
+#include "watch_test.inc"
 
 static bool updateLogGood = false; // looked at before every test, so that "log" has nothing more to do
 
@@ -4658,6 +4659,8 @@ static void runFocusTest(void) {
 	static const char* const WINDOWS[] = {"parity", "soundopts", "equip", "top", "tour"};
 	for (int i = 0; i < 5; i++) if (strcmp(testFocus, WINDOWS[i]) == 0) settingsAsWindows = true;
 	if (strcmp(testFocus, "overlays") == 0) ok = overlaysTest();
+	if (strcmp(testFocus, "watch") == 0) ok = watchFocusTest();
+	if (strcmp(testFocus, "roam") == 0) ok = roamFocusTest();
 	if (strcmp(testFocus, "sound") == 0) ok = soundTest();
 	if (strcmp(testFocus, "parity") == 0) ok = parityTest();
 	if (strcmp(testFocus, "five") == 0) ok = fiveTest();

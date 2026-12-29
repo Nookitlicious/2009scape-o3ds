@@ -379,7 +379,7 @@ static void movingDraw(const C3D_Mtx* mapMvp) {
 				float top = m->top / 128.0f, bottom = m->bottom / 128.0f, reach = m->reach / 128.0f, half = (top + bottom) * 0.5f;
 				if (!noViewTest && !sphereVisible(x, -part->y / 128.0f + top - half, z, sqrtf(reach * reach + half * half) * 1.5f + 0.25f)) continue;
 				m->seen = 1;
-				if (C3D_GetCmdBufUsage() > CMDBUF_LIMIT) return;
+				if (commandsUsed() > CMDBUF_LIMIT) return;
 				C3D_Mtx out = *mapMvp;
 				Mtx_Translate(&out, (float)part->x, (float)part->y, (float)part->z, true);
 				C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uLoc_mvp, &out);

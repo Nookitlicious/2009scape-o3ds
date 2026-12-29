@@ -805,6 +805,25 @@ void mesh_drop(Mesh* m, int minX, int minY, int maxX, int maxY) {
 	m->objectCount = objects;
 }
 
+// What mesh_build works in, 1.8 MB. It is taken once and kept: after many maps the free memory is in pieces, and blocks as large
+// as these may no longer be had although far more than that is free. So only one mesh can be built at a time.
+static struct {
+	uint8_t* vertices;
+	uint16_t* indices;
+	uint32_t* hash;
+	uint16_t* wash;
+	int16_t (*bounds)[MESH_CELL_PARTS][6];
+} work;
+
+int mesh_work_init(void) {
+	if (!work.vertices) work.vertices = malloc((size_t)(MAX_VERTICES + 3) * MESH_VERTEX_SIZE);
+	if (!work.indices) work.indices = malloc(sizeof(uint16_t) * (MAX_INDICES + 3));
+	if (!work.hash) work.hash = malloc(HASH_SIZE * sizeof(uint32_t));
+	if (!work.wash) work.wash = malloc(sizeof(uint16_t) * MAX_WASH);
+	if (!work.bounds) work.bounds = malloc(sizeof(*work.bounds) * 16);
+	return work.vertices && work.indices && work.hash && work.wash && work.bounds ? 0 : -2;
+}
+
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize) {
 	MeshObject* objects = mesh->objects;
 	MeshParts* parts = mesh->parts;
@@ -818,13 +837,14 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 	b.mesh = mesh;
 	b.scene = scene;
 	b.palette = palette;
-	b.vertices = malloc((size_t)(MAX_VERTICES + 3) * MESH_VERTEX_SIZE);
-	b.indices = malloc(sizeof(uint16_t) * (MAX_INDICES + 3));
-	b.hash = calloc(HASH_SIZE, sizeof(uint32_t));
-	b.wash = malloc(sizeof(uint16_t) * MAX_WASH);
-	b.bounds = malloc(sizeof(*b.bounds) * 16);
 	int rc = -2;
-	if (!mesh->objects || !mesh->parts || !b.vertices || !b.indices || !b.hash || !b.wash || !b.bounds) goto done;
+	if (!mesh->objects || !mesh->parts || mesh_work_init() != 0) goto done;
+	b.vertices = work.vertices;
+	b.indices = work.indices;
+	b.hash = work.hash;
+	b.wash = work.wash;
+	b.bounds = work.bounds;
+	memset(b.hash, 0, HASH_SIZE * sizeof(uint32_t));
 	rc = -1;
 	for (int sector = 0; sector < MESH_SECTOR_GRID * MESH_SECTOR_GRID; sector++) {
 		b.sector = sector;
@@ -863,11 +883,6 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 	}
 	rc = 0;
 done:
-	free(b.vertices);
-	free(b.indices);
-	free(b.hash);
 	free(b.segments);
-	free(b.wash);
-	free(b.bounds);
 	return rc;
 }

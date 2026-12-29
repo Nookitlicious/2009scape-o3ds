@@ -19,6 +19,7 @@
 #define MAP_RESTING_BYTES (384u * 1024) // and while the GPU waits for it
 #define MAP_HEAP_BUSY (17u * 1024 * 1024) // the builder needs up to 35 MB of the 56, holes included, so above this animations out of use are dropped first
 #define MAP_NO_MEMORY -31
+#define MAP_LOST 10 // tiles outside what is left of the map: further than anyone runs while the next one is made
 #define ANIMS_KEPT_MS 30000 // the others would only be read again, when there is the least room for it
 
 typedef struct {
@@ -79,6 +80,9 @@ static u32 settleChunk;
 static size_t settleUsed;
 static bool settleStuck = false; // the next chunk can only be moved while the GPU rests
 static bool mapTestFail = false; // for the self-test: the next build says it ran out of room
+static bool mapTestFailBoth = false; // and so does the second try
+static long mapFailedAt = 0; // when the game was left without a map, or 0
+#define MAP_RETRY_MS 5000
 static long mapStartedAt = 0, mapTrimMs = 0, mapFrameMaxAt = 0;
 static long mapUsualMs = 8000; // what the last map took, for a guess at the next
 static u32 mapPausedAt = 0; // when the last loading pause ended
@@ -165,7 +169,7 @@ static bool mapLoadInit(void) {
 	mapImage = calloc(MAP_TILES_PX * MAP_TILES_PX, sizeof(u16));
 	if (!mapJob || !pickList || !mapImage) return false;
 	mapJob->picks = malloc(sizeof(PickObject) * MAX_PICK_OBJECTS);
-	return roofInit() && mapJob->picks;
+	return roofInit() && mapJob->picks && mesh_work_init() == 0;
 }
 
 static int loadingStep = 0;
@@ -444,6 +448,8 @@ static bool loadZone(int zoneX, int zoneY, const int32_t (*keys)[4], int keyCoun
 	if (mapJob->rc != 0) {
 		audioMakeRoom();
 		mapJobRun(mapJob);
+		if (mapTestFailBoth) mapJob->rc = -99;
+		mapTestFailBoth = false;
 		audioResume();
 		mapLog(mapJob);
 	}
@@ -559,6 +565,13 @@ static bool mapReaches(int x, int y, int minX, int minY, int maxX, int maxY, int
 static bool mapHasPlayer(void) {
 	int x = net.localX + (net.zoneX - mapZoneX) * 8, y = net.localY + (net.zoneY - mapZoneY) * 8;
 	return mapLoaded && x >= keptMinX && y >= keptMinY && x <= keptMaxX && y <= keptMaxY;
+}
+
+// Whether they are so far from it that they must have been put there. A short teleport stays inside the server's area, so the
+// server names no new one, but the part of the map it leads to may have been cut away for the next map.
+static bool mapPlayerLost(void) {
+	int x = net.localX + mapShiftX, y = net.localY + mapShiftY;
+	return x < keptMinX - MAP_LOST || y < keptMinY - MAP_LOST || x > keptMaxX + MAP_LOST || y > keptMaxY + MAP_LOST;
 }
 
 // Moves the map on screen to the start of the pool a little at a time, so that the next can be built behind it without a pause.
@@ -762,6 +775,10 @@ static bool mapLookAhead(void) {
 	mapGiveRoom();
 	mapSettle(false);
 	if (mapInPieces || net.inPieces || net.zoneX != coordZoneX || net.zoneY != coordZoneY) return true;
+	if (mapPlayerLost()) {
+		logLine("moved off the map at %d,%d, map %d,%d", net_world_x(&net), net_world_y(&net), mapZoneX, mapZoneY);
+		return false; // everything waits for a new one, as after a long teleport
+	}
 	if (mapDropping) return true;
 	if (mapThread) {
 		int now, then;
@@ -876,6 +893,7 @@ static void mapForget(void) {
 	changesDue = false;
 	mapAsked = settling = settleStuck = mapRoomComes = false;
 	mapRefusedAt = -1;
+	mapFailedAt = 0;
 	mapLoaded = false;
 	mapShiftX = mapShiftY = 0;
 }

@@ -50,6 +50,13 @@ u32 __ctru_heap_size = 56 * 1024 * 1024;
 #define CMDBUF_SIZE 0x80000
 #define CMDBUF_LIMIT 0.85f
 
+// How full it is at this moment, from 0 to 1, while a frame is made. The one in citro3d only counts when a frame is split or
+// ended, so in between it says how full it was some time before.
+static float commandsUsed(void) {
+	const u32 all = CMDBUF_SIZE / 4;
+	return (float)(all - gpuCmdBufSize + gpuCmdBufOffset) / (float)all;
+}
+
 #define SKY_NEAR 0.5f // the planes of the projection, in tiles
 #define SKY_FAR 90.0f
 #define MAX_CHUNKS MESH_MAX_CHUNKS
@@ -104,8 +111,8 @@ static int sceneIndex = 0, radiusIndex = 2, modeIndex = 0;
 static int uLoc_mvp;
 static shaderProgram_s gameProgram;
 static C3D_Mtx modelScale;
-static u32 trisSubmitted, drawCalls;
-static float cmdPeak = 0;
+static u32 trisSubmitted, trisOfMap, drawCalls;
+static float cmdPeak = 0, commandsLast = 0;
 static u32 drawCallsPeak = 0;
 static long cmdFramesCut = 0;
 static char statusLine[96] = "";
@@ -256,6 +263,8 @@ static void updateHead(void);
 static void resetHead(void);
 static void applyPoolResets(void);
 static void poseAhead(void);
+static void watchTick(bool sceneReady);
+static bool watchTestLost;
 static void waitForGpu(void);
 static void changesStep(void);
 static bool gpuResting = false; // a picture has been begun, and nothing is drawn in it yet
@@ -417,7 +426,7 @@ static void drawTexturedMap(int stream) {
 	const bool water = waterShown();
 	for (u32 i = 0; i < chunkCount; i++) {
 		const Chunk* c = &chunks[i];
-		if (!c->seen || !c->runCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!c->seen || !c->runCount || commandsUsed() > CMDBUF_LIMIT) continue;
 		drawRun.chunk = c;
 		drawRun.bound = false;
 		lampsForSquare((int)i);
@@ -539,6 +548,7 @@ static void chooseScene(void) {
 	for (u32 i = 0; i < chunkCount; i++) {
 		Chunk* c = &chunks[i];
 		c->seen = 0;
+		if (watchTestLost) continue;
 		bool sidesKnown = false;
 		for (int u = 0; u < 16; u++) {
 			bool visible = false;
@@ -597,7 +607,7 @@ static void drawScene(void) {
 	for (u32 i = 0; i < chunkCount; i++) {
 		Chunk* c = &chunks[i];
 		if (!c->seen) continue;
-		if (C3D_GetCmdBufUsage() > CMDBUF_LIMIT) {
+		if (commandsUsed() > CMDBUF_LIMIT) {
 			cut = true;
 			break;
 		}
@@ -623,6 +633,7 @@ static void drawScene(void) {
 		}
 		drawRunEnd();
 	}
+	trisOfMap = trisSubmitted; // before anyone on it is drawn
 	lampsNone();
 	drawBottom();
 	drawWater();
@@ -630,7 +641,7 @@ static void drawScene(void) {
 	for (int i = 0; i < dynamicCount; i++) {
 		const DynamicObject* d = &dynamicObjects[i];
 		if (d->vertexCount == 0 || d->moving || roofHides(d->level, d->x, d->y)) continue;
-		if (C3D_GetCmdBufUsage() > CMDBUF_LIMIT) {
+		if (commandsUsed() > CMDBUF_LIMIT) {
 			cut = true;
 			break;
 		}
@@ -649,7 +660,8 @@ static void drawScene(void) {
 	worldLightEnd();
 	drawTextOverlay();
 	drawGameCursor();
-	float used = C3D_GetCmdBufUsage();
+	float used = commandsUsed();
+	commandsLast = used;
 	if (used > cmdPeak) cmdPeak = used;
 	if (drawCalls > drawCallsPeak) drawCallsPeak = drawCalls;
 	if (cut || used > CMDBUF_LIMIT) cmdFramesCut++;
@@ -963,6 +975,7 @@ static bool textureHasHoles(int id);
 #include "textures.inc"
 #include "shadows.inc"
 #include "online.inc"
+#include "watch.inc"
 
 // One frame of everything except input.
 #ifdef RS3DS_SLOW_PANEL
@@ -1015,7 +1028,11 @@ static void frameTick(double frameMs, bool* sceneReady) {
 		changesStep();
 		gspWaitForVBlank();
 	}
-	else renderGame(*sceneReady);
+	else {
+		if (watchRebuild && *sceneReady) *sceneReady = watchRepair();
+		renderGame(*sceneReady);
+		watchTick(*sceneReady);
+	}
 	hudFrameMs = frameMs;
 	// Dragging and rotating ask for a redraw on every frame. Swapping this screen that often, on top of what
 	// the GPU is doing for the other one, is a suspect for the glitching seen on real hardware.

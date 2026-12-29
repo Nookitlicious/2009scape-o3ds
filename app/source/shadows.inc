@@ -388,7 +388,7 @@ static void drawShadows(void) {
 		const Chunk* c = &chunks[i];
 		const MeshChunk* m = &mesh.chunks[i];
 		int slot = shadowSquares[m->sector].slot;
-		if (!c->seen || slot < 0 || !m->groundCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!c->seen || slot < 0 || !m->groundCount || commandsUsed() > CMDBUF_LIMIT) continue;
 		C3D_TexBind(0, &shadowTextures[slot]);
 		C3D_FVUnifSet(GPU_VERTEX_SHADER, uLoc_place, 1.0f / 1024.0f, 1.0f / 1024.0f, -(float)(m->sector % MESH_SECTOR_GRID), -(float)(m->sector / MESH_SECTOR_GRID));
 		C3D_BufInfo* buf = C3D_GetBufInfo();
@@ -431,7 +431,7 @@ static void drawBottom(void) {
 	bool begun = false;
 	for (u32 i = 0; i < chunkCount; i++) {
 		const MeshChunk* m = &mesh.chunks[i];
-		if (!chunks[i].seen || !m->washCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!chunks[i].seen || !m->washCount || commandsUsed() > CMDBUF_LIMIT) continue;
 		if (!begun) {
 			begun = true;
 			layBegin(BOTTOM_BIAS);
@@ -472,7 +472,7 @@ static void drawWater(void) {
 	int textureHere = -1;
 	for (u32 i = 0; i < chunkCount; i++) {
 		const Chunk* c = &chunks[i];
-		if (!c->seen || !c->runCount || c->runs[c->runCount - 1].texture < MESH_WATER || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!c->seen || !c->runCount || c->runs[c->runCount - 1].texture < MESH_WATER || commandsUsed() > CMDBUF_LIMIT) continue;
 		if (!begun) {
 			begun = true;
 			layBegin(0);
@@ -563,7 +563,7 @@ static void discVertex(u8** at, const s16* p, u32 colour) {
 // ShadowModelList.getOrCreateShadow, for someone on the ground.
 static void drawDisc(const NetNpc* n, const NpcDef* d, int size, float limit) {
 	const NpcModel* m = n->hasModel ? findNpcModel(n->modelKey) : NULL;
-	if (!m || !n->placed || n->crowded || (d && d->noShadow) || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) return;
+	if (!m || !n->placed || n->crowded || (d && d->noShadow) || commandsUsed() > CMDBUF_LIMIT) return;
 	float px = n->viewX - targetX, pz = -n->viewY - targetZ;
 	if (sqrtf(px * px + pz * pz) > limit) return;
 	float middle = standHeight(net.plane, n->viewX, n->viewY);

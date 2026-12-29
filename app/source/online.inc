@@ -113,6 +113,7 @@ static bool loadFromServer(void) {
 	forgetAnimations(); // the scene builder needs the memory back
 	bool ok = loadZone(net.zoneX, net.zoneY, (const int32_t (*)[4])net.keys, net.regionCount, serverPieces(), net.localX, net.localY, net.plane, name);
 	if (ok) placePlayerInstantly();
+	mapFailedAt = ok ? 0 : nowMs() | 1;
 	walkFlagX = walkFlagY = -1;
 	testLog(ok ? loadReport : statusLine);
 	panelDirty = true;
@@ -284,6 +285,8 @@ static bool updateOnline(double frameMs, bool* sceneReady) {
 	if (arrived > 0) panelDirty = true;
 	if (arrived < 0) *sceneReady = loadFromServer();
 	if (*sceneReady && !mapLookAhead()) *sceneReady = loadFromServer();
+	// Without a map there is nothing to see, and the server may not name another area for a long time.
+	if (!*sceneReady && mapFailedAt && !net.inLobby && nowMs() - mapFailedAt >= MAP_RETRY_MS) *sceneReady = loadFromServer();
 	changesDue = *sceneReady; // done in renderGame, where the GPU rests anyway
 	if (net.flagCleared) {
 		net.flagCleared = 0;
