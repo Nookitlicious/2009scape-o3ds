@@ -159,7 +159,7 @@ static int read_from(Js5Cache* cache, FILE* idx, int archive, uint32_t group, Js
 	uint32_t sector = entry[3] << 16 | entry[4] << 8 | entry[5];
 	if (size == 0 || sector == 0 || (long)sector > cache->sectors) return -2;
 	uint8_t* data = malloc(size);
-	if (!data) return -3;
+	if (!data) return JS5_NO_MEMORY;
 	uint8_t block[SECTOR_SIZE];
 	uint32_t done = 0, chunk = 0;
 	while (done < size) {
@@ -229,7 +229,7 @@ int js5_decompress(const Js5Buffer* raw, const int32_t* key, Js5Buffer* out) {
 	uint8_t* copy = NULL;
 	if (key && (key[0] || key[1] || key[2] || key[3])) {
 		copy = malloc(raw->size);
-		if (!copy) return -2;
+		if (!copy) return JS5_NO_MEMORY;
 		memcpy(copy, raw->data, raw->size);
 		tea_decrypt(copy, raw->size, key);
 		in = copy;
@@ -240,7 +240,7 @@ int js5_decompress(const Js5Buffer* raw, const int32_t* key, Js5Buffer* out) {
 	out->size = 0;
 	if (type == 0) {
 		if ((size_t)len + 5 > raw->size) rc = -3;
-		else if (!(out->data = malloc(len ? len : 1))) rc = -2;
+		else if (!(out->data = malloc(len ? len : 1))) rc = JS5_NO_MEMORY;
 		else {
 			memcpy(out->data, in + 5, len);
 			out->size = len;
@@ -254,7 +254,7 @@ int js5_decompress(const Js5Buffer* raw, const int32_t* key, Js5Buffer* out) {
 				free(copy);
 				return -6;
 			}
-			if (!(out->data = malloc(outLen ? outLen : 1))) rc = -2;
+			if (!(out->data = malloc(outLen ? outLen : 1))) rc = JS5_NO_MEMORY;
 			else {
 				if (type == 1) rc = js5_bunzip2(in + 9, len, out->data, outLen);
 				else if (type == 2) {
@@ -517,7 +517,7 @@ int js5_group_file(const Js5Index* index, uint32_t group, const Js5Buffer* unpac
 	if (slot >= g->size) return -2;
 	if (g->size == 1) {
 		out->data = malloc(unpacked->size ? unpacked->size : 1);
-		if (!out->data) return -3;
+		if (!out->data) return JS5_NO_MEMORY;
 		memcpy(out->data, unpacked->data, unpacked->size);
 		out->size = unpacked->size;
 		return 0;
@@ -538,7 +538,7 @@ int js5_group_file(const Js5Index* index, uint32_t group, const Js5Buffer* unpac
 		}
 	}
 	out->data = malloc(total ? total : 1);
-	if (!out->data) return -3;
+	if (!out->data) return JS5_NO_MEMORY;
 	out->size = total;
 	size_t written = 0;
 	for (uint32_t s = 0; s < stripes; s++) {

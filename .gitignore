@@ -3,11 +3,18 @@
 /*
 !/.gitignore
 !/README.md
+!/LICENSE
+!/NOTICE.md
+!/licenses/
 !/docs/
+!/.github/
+/.github/*
+!/.github/README.md
 /docs/*
 !/docs/*.png
 !/app/
 !/core/
+!/relay/
 
 /app/*
 !/app/Makefile
@@ -29,3 +36,8 @@
 !/old3ds/source/
 !/old3ds/core/
 !/old3ds/cia/
+
+/relay/*
+!/relay/*.js
+!/relay/*.mjs
+!/relay/README.md

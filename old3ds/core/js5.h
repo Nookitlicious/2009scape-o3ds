@@ -68,6 +68,9 @@ int js5_read_raw(Js5Cache* cache, int archive, uint32_t group, Js5Buffer* out, u
 // Decrypts (key may be NULL) and decompresses a container in place of out. Returns 0 on success.
 int js5_decompress(const Js5Buffer* raw, const int32_t* key, Js5Buffer* out);
 
+// What any of these return for want of memory, which may be there the next time. All other failures are for good.
+#define JS5_NO_MEMORY -100
+
 // Reads and decompresses a group. Returns 0 on success.
 // When set, asked first for a group that needs no key. Returns 1 if it had it, and out is then the reader's to free.
 extern int (*js5_ready_hook)(int archive, uint32_t group, Js5Buffer* out);

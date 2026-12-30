@@ -14,7 +14,8 @@ typedef struct SceneBase {
 	int key0, key1;
 	struct SceneBase* next;
 	int vertexCount, triangleCount, texturedCount;
-	int32_t *vx, *vy, *vz, *ta, *tb, *tc;
+	int32_t *vx, *vy, *vz;
+	uint16_t *ta, *tb, *tc;
 	int16_t* colors;
 	int16_t* textures;
 	int8_t *info, *alpha, *textureIndex;
@@ -24,11 +25,15 @@ typedef struct SceneBase {
 	TriangleNormal* triangleNormals;
 	int ambient, contrast;
 	uint8_t shareLight;
-	int32_t *fa, *fb, *fc; // lit colours, when not shareLight
+	uint16_t *fa, *fb, *fc; // lit colours, when not shareLight
 	int16_t* litTextures;
 	int32_t* vertexBones; // NPC models only, NULL if the model has none
 	int32_t* triangleBones; // of what is animated, for its transparency
 } SceneBase;
+
+// In fc, for a triangle of one colour, which is in fa, and for one that is not drawn. A lit colour never ends in less than 2.
+#define FACE_FLAT 1
+#define FACE_HIDDEN 0
 
 enum { ENTITY_LIT = 1, ENTITY_RAW = 2, ENTITY_DYNAMIC = 3 };
 
@@ -38,7 +43,7 @@ typedef struct {
 	int8_t* info;
 	VertexNormal* merged;
 	uint8_t* mergedSet;
-	int32_t *fa, *fb, *fc;
+	uint16_t *fa, *fb, *fc;
 	int16_t* textures;
 	uint8_t kind, ownsXZ, ownsY, ownsInfo, ownsLit;
 	int locId, shape, rotation, level, tileX, tileY;
@@ -61,6 +66,10 @@ typedef struct {
 	SceneEntity *primary, *secondary;
 	int xFine, yFine, height, xOffset, yOffset, locId;
 } SceneDecor;
+
+// What lies on the ground, such as mats and circles, is often exactly as high as the ground, and the two would show
+// through each other. The original keeps them apart by drawing one after the other. Here it is put a little higher.
+#define SCENE_GROUND_LIFT 4
 
 typedef struct {
 	SceneEntity* entity;
@@ -127,6 +136,7 @@ typedef struct SceneSunk {
 typedef struct {
 	TerrainScene terrain;
 	SceneTile tiles[SCENE_LEVELS][SCENE_SIZE][SCENE_SIZE];
+	int low[3], high[3]; // the part of the tiles that has anything on it, by level, x and y. high is one past the last
 	Js5Cache* cache;
 	const TerrainTypes* types;
 	SceneBase* bases[SCENE_BASE_BUCKETS];
@@ -139,6 +149,7 @@ typedef struct {
 	SceneState* states; // the objects with variants. scene_free drops these
 	int stateCount, stateRoom;
 	const int32_t* varps; // the server's variables, which choose the variants. All 0 when NULL
+	int keepModels; // set when small scenes are built one after another, so that not every one reads its models anew
 	int keepBones; // set when an object is about to be animated that does not move by itself
 	struct SceneSunk* sunk; // the objects under water, NULL if there are none. scene_free drops them
 	const volatile int* cancel; // when set and nonzero, building stops early and the scene is only good for freeing

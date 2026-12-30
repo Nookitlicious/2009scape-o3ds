@@ -23,11 +23,15 @@ typedef struct {
 	int pieceCount;
 	uint8_t* cornerBone; // what each corner's transparency goes by when animated, or NULL
 	uint32_t indexCount, cornerCount;
-	int centreX, centreY, scale; // fitted to the canvas from the resting pose, scale in 256ths
+	int centreX, centreY, scale; // fitted to the canvas, scale in 256ths
+	int restX, restY, restSpan; // the middle and size of the resting pose
 } HeadMesh;
 
 // Without textures it is all in their average colours.
 int head_prepare(ModelSource* s, const uint32_t* palette, const SceneBase* model, int textured, HeadMesh* out);
+// Fits it to the canvas again. Most expressions leave a head at its size and keep the fit of the resting pose, but some
+// are for smaller heads and make them much larger, such as those of Sergeant Damien.
+void head_fit(HeadMesh* mesh, const int32_t* vx, const int32_t* vy, int vertexCount);
 void head_free(HeadMesh* mesh);
 
 // Turns what head_draw draws, for models that face the viewer. A negative value goes back to the turn heads use.

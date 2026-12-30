@@ -14,6 +14,7 @@ static bool settingsAsWindows = false; // for the self-test, which tries the ori
 #define SETTING_BUTTON_H 32
 #define GRAPHICS_ROW_H 22 // which has more of them
 #define GRAPHICS_BUTTON_H 20
+#define GRAPHICS_FPS_ROW -1 // not in this version, which always keeps to 30
 #define HOUSE_BUILDING_VARP 261
 #define HOUSE_ROOMS_VARP 262
 
@@ -80,6 +81,14 @@ static int settingValue(int row) {
 	return row == 0 ? net.varps[HOUSE_BUILDING_VARP] != 0 : -1;
 }
 
+// Any whole number the screens can show. 0 is the same as Off.
+static void fpsChoose(int choice) {
+	int fps = choice ? askNumber("Most FPS, 10 to 60", 2) : 0;
+	if (fps < 0) return;
+	prefs[PREF_FPS] = fps == 0 ? 0 : fps < FPS_LEAST ? FPS_LEAST : fps > FPS_MOST ? FPS_MOST : fps;
+	prefsSave();
+}
+
 static void settingChoose(int row, int choice) {
 	panelDirty = true;
 	if (pageKind == PAGE_GRAPHICS) {
@@ -134,7 +143,13 @@ static void drawSettings(u8* fb, int width) {
 		for (int k = 0; k < choices; k++) {
 			int x, y, w;
 			settingPlace(i, k, choices, width, &x, &y, &w);
-			drawBoxButton(fb, width, x, y, w, settingButtonH(), rows[i].choices[k], k == value);
+			const char* label = rows[i].choices[k];
+			char fps[12];
+			if (pageKind == PAGE_GRAPHICS && i == GRAPHICS_FPS_ROW && k == 1 && prefs[PREF_FPS]) {
+				snprintf(fps, sizeof(fps), "%d FPS", prefs[PREF_FPS]);
+				label = fps;
+			}
+			drawBoxButton(fb, width, x, y, w, settingButtonH(), label, k == value);
 		}
 	}
 	if (pageKind != PAGE_HOUSE) return;

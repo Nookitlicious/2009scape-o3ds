@@ -48,6 +48,8 @@ typedef struct {
 	uint8_t shape, rotation, flat, vertexCount, triangleCount;
 } ShapedTile;
 
+#define TERRAIN_NO_MEMORY -32
+
 // The ground under water.
 typedef struct {
 	uint8_t depth[105][105];                  // below the surface, in 16ths of a tile
@@ -82,6 +84,8 @@ typedef struct {
 
 int terrain_load_types(Js5Cache* cache, TerrainTypes* types);
 void terrain_free_types(TerrainTypes* types);
+// Takes the room for the tiles of a scene once and for all. Returns 0, or TERRAIN_NO_MEMORY.
+int terrain_reserve(void);
 
 // brightness is the display gamma exponent; the client uses 0.6 to 0.9.
 void terrain_build_palette(uint32_t* palette, double brightness);

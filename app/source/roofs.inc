@@ -4,8 +4,56 @@ static RoofMap* roofMap; // for the map on screen
 static u8 (*roofHidden)[SCENE_SIZE][SCENE_SIZE];
 static bool roofAny = false, roofStale = true, roofsKept = false; // kept is for comparisons in the self-test
 static long roofSearches = 0;
-#define PREF_COUNT 24
+#define PREF_COUNT 65
 #define PREF_HINT_FOLDED 23 // ours: the box with hints is folded down to its tab
+// Also ours, from the Controls page. Each is 0 for how it is at first.
+#define PREF_LEFTPAW 24   // Swap on the left and Chat on the right, instead of the other way round
+#define PREF_NO_SWAP 25   // no Swap button on the game
+#define PREF_NO_HEALTH 26 // no hitpoints on the game
+#define PREF_NO_PRAYER 27 // no prayer points on the game
+// 28 was whether L and R go through the tabs, which every button can be set to do now
+#define PREF_SLAYER 29    // the first of the plugins, which are all off at first
+#define PREF_XP_DROPS 30
+#define PREF_XP_TOTAL 31
+#define PREF_GLOBES 32
+#define PREF_CLUES 33
+#define PREF_DEAR 34
+#define PREF_ATTACK 35
+#define PREF_WORTH 36
+#define PREF_DROP 37
+#define PREF_REPLY 38
+#define PREF_GROUND 39
+#define PREF_GROUND_PRICE 40
+#define PREF_NAMES 41
+// The settings of each plugin. 0 is how it is at first.
+#define PREF_SLAYER_SHOW 42
+#define PREF_XP_SPEED 43
+#define PREF_TOTAL_COUNT 44
+#define PREF_GLOBE_STAY 45
+#define PREF_GLOBE_MANY 46
+#define PREF_CLUE_SHORT 47
+#define PREF_DEAR_COLOUR 48
+#define PREF_ATTACK_WITHIN 49
+#define PREF_WORTH_PRICE 50
+#define PREF_WORTH_NO_COINS 51
+#define PREF_DROP_ONCE 52
+#define PREF_REPLY_WITH 53
+#define PREF_GROUND_LINES 54
+#define PREF_GROUND_MANY 55
+#define PREF_NAMES_WHO 56
+#define PREF_NAMES_MANY 57
+#define PREF_NAMES_SELF 58
+#define PREF_STATUS 59       // a plugin as well
+#define PREF_STATUS_CLOCK 60
+#define PREF_STATUS_BATTERY 61
+#define PREF_FPS 62          // the most frames a second, or 0 for no limit
+#define FPS_LEAST 10
+#define FPS_MOST 60          // what the screens show
+#define PREF_CURSOR 63       // how fast the cursor goes, in percent of the slider, or 0 for how it is at first
+#define CURSOR_USUAL 65
+#define CURSOR_LEAST 10      // so that it cannot be left standing still
+#define CURSOR_STEP 5
+#define PREF_DRAG_VIEW 64    // the stylus turns and tilts the view when it is dragged over the game
 static int prefs[PREF_COUNT]; // in prefs.inc
 static double roofMsMax = 0;
 

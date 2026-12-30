@@ -35,15 +35,11 @@ void stream_minus(SceneWindow* out, const SceneWindow* from, const SceneWindow* 
 	*out = made;
 }
 
-static size_t chunk_size(const MeshChunk* c) {
-	return (size_t)((uint8_t*)c->ground - c->vertices) + (((c->groundCount + c->washCount) * 2 + 15) & ~(size_t)15);
-}
-
 static void count_used(Mesh* m) {
 	m->poolUsed = 0;
 	m->vertices = m->triangles = 0;
 	for (uint32_t i = 0; i < m->chunkCount; i++) {
-		m->poolUsed += chunk_size(&m->chunks[i]);
+		m->poolUsed += mesh_chunk_size(&m->chunks[i]);
 		m->vertices += m->chunks[i].vertexCount;
 		m->triangles += m->chunks[i].indexCount / 3;
 	}
@@ -86,22 +82,12 @@ void stream_drop(Mesh* m, const SceneWindow* keep, int32_t* map) {
 uint32_t stream_spans(const Mesh* m, MeshSpan* spans) {
 	uint32_t count = 0;
 	for (uint32_t i = 0; i < m->chunkCount; i++) {
-		MeshSpan s = {(size_t)(m->chunks[i].vertices - m->pool), chunk_size(&m->chunks[i])};
+		MeshSpan s = {(size_t)(m->chunks[i].vertices - m->pool), mesh_chunk_size(&m->chunks[i])};
 		uint32_t at = count++;
 		for (; at > 0 && spans[at - 1].at > s.at; at--) spans[at] = spans[at - 1];
 		spans[at] = s;
 	}
 	return count;
-}
-
-static void move_chunk(MeshChunk* c, uint8_t* to) {
-	size_t indexAt = (size_t)((uint8_t*)c->indices - c->vertices), runAt = (size_t)((uint8_t*)c->runs - c->vertices), groundAt = (size_t)((uint8_t*)c->ground - c->vertices);
-	memmove(to, c->vertices, chunk_size(c));
-	c->vertices = to;
-	c->indices = (uint16_t*)(to + indexAt);
-	c->runs = (MeshRun*)(to + runAt);
-	c->ground = (uint16_t*)(to + groundAt);
-	c->wash = c->ground + c->groundCount;
 }
 
 void stream_pack(Mesh* m) {
@@ -112,8 +98,8 @@ void stream_pack(Mesh* m) {
 		for (uint32_t i = 0; i < m->chunkCount; i++) if (m->chunks[i].vertices >= from && (!next || m->chunks[i].vertices < next->vertices)) next = &m->chunks[i];
 		if (!next) break;
 		from = next->vertices + 1;
-		size_t size = chunk_size(next);
-		if (next->vertices != m->pool + used) move_chunk(next, m->pool + used);
+		size_t size = mesh_chunk_size(next);
+		if (next->vertices != m->pool + used) mesh_move_chunk(next, m->pool + used);
 		used += size;
 	}
 }
@@ -137,6 +123,8 @@ void stream_shift(Mesh* m, int dx, int dy, int32_t* map) {
 			p[0] = (int16_t)(p[0] + dx * 1024);
 			p[2] = (int16_t)(p[2] + dy * 1024);
 		}
+		c->boxes->middle[0] = (int16_t)(c->boxes->middle[0] + dx * 1024);
+		c->boxes->middle[2] = (int16_t)(c->boxes->middle[2] + dy * 1024);
 		for (int k = 0; k < 16; k++) {
 			MeshCell* w = &c->cells[k];
 			if (!w->used) continue;

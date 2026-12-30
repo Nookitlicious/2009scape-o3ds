@@ -28,7 +28,7 @@ typedef struct {
 
 typedef long (*WorldClock)(void);
 
-// keysPath is a JSON file of region keys. On the live server these will arrive over the network instead.
+// keysPath is a JSON file of region keys. It need not exist.
 extern void (*world_step_hook)(void); // called once the cache is open
 int world_open(World* w, const char* cacheDir, const char* keysPath, double brightness);
 void world_close(World* w);

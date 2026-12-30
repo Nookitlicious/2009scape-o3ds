@@ -61,6 +61,11 @@ static void meshHashLater(void) {
 	meshPrintsMatch(true);
 }
 
+// Everything is on the move, so there is nothing to compare until meshHashLater.
+static void meshHashNone(void) {
+	meshBlockCount = 0;
+}
+
 // The game changed this memory on purpose, so its fingerprint is taken again at the next check.
 static void meshMarkChanged(const void* address, size_t size) {
 	(void)size;

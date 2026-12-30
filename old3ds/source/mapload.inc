@@ -15,6 +15,10 @@
 #define MAP_HEAP_BUSY (17u * 1024 * 1024) // the builder needs up to 35 MB of the 56, holes included, so above this animations are dropped first
 #endif
 
+#define MAP_NO_MEMORY -31
+#define ANIMS_KEPT_MS 30000 // the others would only be read again, when there is the least room for it
+#define MAP_RETRY_MS 5000
+
 typedef struct {
 	Scene scene;
 	Mesh mesh;
@@ -61,6 +65,10 @@ static int32_t mapPieces[SCENE_LEVELS][WORLD_ZONES][WORLD_ZONES];
 static int mapShiftX = 0, mapShiftY = 0; // added to a local tile to find it in the map on screen
 static int keptMinX, keptMinY, keptMaxX, keptMaxY; // the part of the map on screen that is still there, in its own tiles
 static bool mapTestFail = false; // for the self-test: the next build says it ran out of room
+static bool mapTestFailBoth = false; // and so does the second try
+static long mapFailedAt = 0; // when the game was left without a map, or 0
+static bool changesDue = false; // the server's changes are to be done in this frame
+static const bool mapDropping = false, settling = false; // only the usual version does these
 static long mapStartedAt = 0, mapTrimMs = 0, mapFrameMaxAt = 0;
 static long mapSwaps = 0, mapPauses = 0, mapCancels = 0, mapNoRoom = 0;
 static double mapFrameMax = 0, mapFrameSum = 0;
@@ -68,6 +76,9 @@ static long mapFrames = 0;
 static u64 mapFrameTick = 0;
 
 static void resetChanges(void);
+static void changesWait(void);
+static void changesForget(void);
+static void changesLeave(void);
 static bool roofInit(void);
 static bool roofStale;
 static void movingInstall(MovingSet* from);
@@ -92,7 +103,6 @@ static MovingSet movingMap, movingExtra;
 static bool movingDirty, menuOpen;
 static SceneState* statePlaces;
 static int statePlaceCount;
-static void forgetAnimations(bool wait);
 static void mapListChunks(void);
 static bool streamInit(void);
 #endif
@@ -151,7 +161,7 @@ static bool mapLoadInit(void) {
 #ifdef OLD3DS
 	if (!streamInit()) return false;
 #endif
-	return roofInit() && mapJob->picks;
+	return roofInit() && mapJob->picks && mesh_work_init() == 0 && terrain_reserve() == 0;
 }
 
 static int loadingStep = 0;
@@ -202,6 +212,12 @@ static void mapJobRun(MapJob* job) {
 	job->scene.terrain.lights = NULL;
 	scene_free(&job->scene);
 	job->totalMs = nowMs() - t0;
+}
+
+static void mapLog(const MapJob* job) {
+	char how[24] = "built";
+	if (job->rc) snprintf(how, sizeof(how), "FAILED %d", job->rc);
+	logLine("%s %d,%d%s: %s, %d squares, %ld ms, heap %ld KB", job->more ? "more of map" : "map", job->zoneX, job->zoneY, job->inPieces ? " (private)" : "", how, stream_count(&job->need), job->totalMs, job->heapKb);
 }
 
 static void mapThreadMain(void* arg) {
@@ -260,6 +276,7 @@ static void mapListChunks(void) {
 		c->indices = m->indices;
 		c->runs = m->runs;
 		c->runCount = m->runCount;
+		c->boxes = m->boxes;
 		float baseX = (m->sector % MESH_SECTOR_GRID) * 8.0f, baseZ = (m->sector / MESH_SECTOR_GRID) * 8.0f;
 		for (int n = 0; n < 16; n++) {
 			const MeshCell* w = &m->cells[n];
@@ -281,6 +298,7 @@ static void mapListChunks(void) {
 // Puts a finished build on screen. Nothing may be drawing.
 static void mapInstall(void) {
 	resetChanges();
+	changesWait();
 	MeshObject* oldObjects = mesh.objects; // the lists take turns
 	MeshParts* oldParts = mesh.parts;
 	RoofMap* oldRoof = roofMap;
@@ -365,6 +383,7 @@ static bool loadZone(int zoneX, int zoneY, const int32_t (*keys)[4], int keyCoun
 	loadingMap = false;
 	if (mapTestFail) mapJob->rc = -99;
 	mapTestFail = false;
+	mapLog(mapJob);
 	if (mapJob->rc != 0) {
 		audioMakeRoom();
 #ifdef OLD3DS
@@ -373,7 +392,10 @@ static bool loadZone(int zoneX, int zoneY, const int32_t (*keys)[4], int keyCoun
 #else
 		mapJobRun(mapJob);
 #endif
+		if (mapTestFailBoth) mapJob->rc = -99;
+		mapTestFailBoth = false;
 		audioResume();
+		mapLog(mapJob);
 	}
 	if (mapJob->rc != 0) {
 		snprintf(statusLine, sizeof(statusLine), "map build failed: %d, used %luMB", mapJob->rc, (unsigned long)(mapJob->mesh.poolUsed >> 20));
@@ -524,6 +546,21 @@ static bool mapBeginBackground(void) {
 #endif
 }
 
+// Whether the player is on the map on screen.
+static bool mapHasPlayer(void) {
+	int x = net.localX + (net.zoneX - mapZoneX) * 8, y = net.localY + (net.zoneY - mapZoneY) * 8;
+	return mapLoaded && x >= keptMinX && y >= keptMinY && x <= keptMaxX && y <= keptMaxY;
+}
+
+// The server has moved us to a new area. Returns false if the map must be loaded the slow way.
+static bool mapEnterArea(void) {
+	struct mallinfo info = mallinfo();
+	if ((u32)info.uordblks > MAP_HEAP_BUSY) anim_drop_unused(ANIMS_KEPT_MS);
+	if (mapInPieces || net.inPieces) changesForget(); // copies of land may have changed places
+	else changesLeave();
+	return mapBeginBackground();
+}
+
 static bool mapHold = false; // for the self-test, to look at the old map once more
 
 // Called every frame. Returns 0 while there is nothing to do, 1 once a new map is on screen, and -1 if the build
@@ -555,7 +592,7 @@ static int mapFinishBackground(bool hold) {
 	if (mapJob->rc != 0) {
 		streamFailures++;
 		oldLog("squares failed more=%d rc=%d need=%d used_kb=%lu reach_kb=%lu heap_kb=%ld times=%d", mapJob->more, mapJob->rc, stream_count(&mapJob->need), (unsigned long)(mesh.poolUsed >> 10), (unsigned long)(meshReach() >> 10), mapJob->heapKb, streamFailures);
-		if (streamFailures >= 3 || (!mapJob->more && (mapJob->rc != -1 || streamFailures > 1))) {
+		if (streamFailures >= 3 || (!mapJob->more && ((mapJob->rc != -1 && mapJob->rc != MAP_NO_MEMORY) || streamFailures > 1))) {
 			streamFailures = 0;
 			mapNoRoom++;
 			return -1;
@@ -611,6 +648,9 @@ static int mapFinishBackground(bool hold) {
 // The session is over, so whatever is on screen no longer belongs to anything.
 static void mapForget(void) {
 	mapCancel();
+	changesForget();
+	changesDue = false;
+	mapFailedAt = 0;
 	mapLoaded = false;
 	mapShiftX = mapShiftY = 0;
 }

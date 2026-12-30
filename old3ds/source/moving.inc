@@ -125,7 +125,6 @@ static bool movingPose(MovingModel* m, bool once, long now, bool smooth) {
 			return false;
 		}
 		memcpy(m->gpu, m->indices, (size_t)m->indexCount * 2);
-		GSPGPU_FlushDataCache(m->gpu, (u32)indexBytes);
 	}
 	int32_t *vx = poseScratch, *vy = poseScratch + poseScratchSize, *vz = poseScratch + poseScratchSize * 2;
 	moving_pose(m, &step, &scene.terrain, vx, vy, vz);
@@ -137,7 +136,6 @@ static bool movingPose(MovingModel* m, bool once, long now, bool smooth) {
 		memcpy(out + k * VERT_SIZE, p, 8);
 		memcpy(out + k * VERT_SIZE + 8, colours + k * 4, 4);
 	}
-	GSPGPU_FlushDataCache(out, m->cornerCount * VERT_SIZE);
 	m->posed = frame;
 	m->gone = step.gone;
 	movingPoses++;
@@ -402,7 +400,7 @@ static void movingDraw(const C3D_Mtx* mapMvp) {
 				float top = m->top / 128.0f, bottom = m->bottom / 128.0f, reach = m->reach / 128.0f, half = (top + bottom) * 0.5f;
 				if (!noViewTest && !sphereVisible(x, -part->y / 128.0f + top - half, z, sqrtf(reach * reach + half * half) * 1.5f + 0.25f)) continue;
 				m->seen = 1;
-				if (C3D_GetCmdBufUsage() > CMDBUF_LIMIT) return;
+				if (commandsUsed() > CMDBUF_LIMIT) return;
 				C3D_Mtx out = *mapMvp;
 				Mtx_Translate(&out, (float)part->x, (float)part->y, (float)part->z, true);
 				C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uLoc_mvp, &out);
@@ -550,7 +548,6 @@ static void movingOnce(int seq, int level, int x, int y, int layer, int shape, i
 	if (id == -1) return;
 	LocPlacement placement = {id, shape, rotation, level, x, y};
 	scene.keepBones = 1;
-	sceneOnly(id, level, x, y);
 	scene_add_loc(&scene, &placement);
 	scene_merge(&scene);
 	scene_resolve_dynamic(&scene);

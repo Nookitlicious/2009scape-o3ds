@@ -365,6 +365,13 @@ static NetPicture* picture_slot(NetClient* c, int id) {
 	return &c->pictures[at];
 }
 
+// A place shows one thing at a time, so whatever is put there takes a talking head away.
+static void take_head(NetClient* c, int id) {
+	if (c->headKind == NET_HEAD_NONE || c->headComponent != id) return;
+	c->headKind = NET_HEAD_NONE;
+	c->headVersion++;
+}
+
 static void enter_area(NetClient* c, int zoneX, int zoneY, int localX, int localY, int plane);
 
 // The server sometimes names the area we are already in. The client ignores that, and so must this: building it again
@@ -484,12 +491,30 @@ static void enter_area(NetClient* c, int zoneX, int zoneY, int localX, int local
 	for (int i = 0; i < c->playerCount; i++) shift_entity(&c->players[i], shiftX, shiftY);
 	shift_entity(&c->self, shiftX, shiftY);
 	if (c->self.x != localX || c->self.y != localY) put_entity(&c->self, localX, localY, 0);
-	// The server sends the items of the new scene again.
-	c->groundCount = 0;
+	// Items on the ground move along too. The server only sends those of zones that were not in view before.
+	int kept = 0;
+	for (int i = 0; i < c->groundCount; i++) {
+		NetGround g = c->ground[i];
+		int x = g.x - shiftX, y = g.y - shiftY;
+		if (x < 0 || y < 0 || x >= 104 || y >= 104) continue;
+		g.x = (uint8_t)x;
+		g.y = (uint8_t)y;
+		c->ground[kept++] = g;
+	}
+	c->groundCount = kept;
 	c->groundVersion++;
 	c->rebuildPending = 1;
 	c->rebuilds++;
-	c->changeCount = 0; // anything older belonged to the previous scene
+	// So do changes to objects that are still waiting.
+	for (int waiting = c->changeCount; waiting > 0; waiting--) {
+		NetLocChange change;
+		net_next_change(c, &change);
+		int x = change.x - shiftX, y = change.y - shiftY;
+		if (x < 0 || y < 0 || x >= 104 || y >= 104) continue;
+		change.x = (uint8_t)x;
+		change.y = (uint8_t)y;
+		c->changes[(c->changeHead + c->changeCount++) % NET_MAX_CHANGES] = change;
+	}
 }
 
 static void add_hit(NetNpc* n, int damage, int type) {
@@ -1130,6 +1155,9 @@ int net_next_change(NetClient* c, NetLocChange* out) {
 
 static void read_loc_add(NetClient* c, In* b) {
 	int packed = g1add(b), coords = g1(b), id = g2add(b);
+	// The server puts object 0, which is nothing, where something is gone, and always as a piece of the ground. The piece
+	// that belongs there would go for it, such as a slab of a bridge. What is really gone is taken away by a message of its own.
+	if (packed >> 2 == 22 && (id == 0 || id == 0xFFFF)) return;
 	push_change(c, NET_CHANGE_ADD, (coords >> 4 & 7) + c->chunkX, (coords & 7) + c->chunkY, packed >> 2, packed & 3, id);
 	c->locAdds++;
 }
@@ -1275,6 +1303,7 @@ static void handle_packet(NetClient* c, int opcode, const uint8_t* data, int len
 		int id = ig4(&b);
 		ig2add(&b);
 		NetPicture* p = picture_slot(c, id);
+		take_head(c, id);
 		p->kind = NET_PICTURE_MODEL;
 		p->value = g2add(&b);
 		p->version = ++c->ifaceVersion;
@@ -1282,6 +1311,7 @@ static void handle_packet(NetClient* c, int opcode, const uint8_t* data, int len
 		In b = {data, (size_t)length, 0, 0};
 		int amount = g4(&b), id = mg4(&b);
 		NetPicture* p = picture_slot(c, id);
+		take_head(c, id);
 		p->kind = NET_PICTURE_ITEM;
 		p->amount = amount;
 		p->value = ig2add(&b);

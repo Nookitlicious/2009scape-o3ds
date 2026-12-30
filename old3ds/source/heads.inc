@@ -11,6 +11,7 @@ static u32 headPixels[HEAD_SIZE * HEAD_SIZE];
 static long headVersion = 0;
 static bool headReady = false;
 static int headFrame, headDrawnFrame = -1, headSeq = -1;
+static int headFitted = -2; // the expression it was last fitted to the picture for
 static u32 headFrameAt;
 static bool headWanted = false; // the head has changed and the new one is not here yet
 
@@ -22,6 +23,7 @@ static struct {
 	SceneBase* base;
 	HeadMesh mesh;
 	BoneTable* bones;
+	bool failed; // for want of memory
 } headWork;
 
 // The expression, if it is for this head.
@@ -48,8 +50,10 @@ static void resetHead(void) {
 
 static void headRun(ModelSource* models) {
 	headWork.bones = NULL;
+	model_short = 0;
 	memset(&headWork.mesh, 0, sizeof(headWork.mesh));
 	headWork.base = headWork.npc ? scene_build_npc_head(models, headWork.npc) : scene_build_player_head(models, &headWork.look);
+	headWork.failed = model_short;
 	if (!headWork.base) return;
 	if (head_prepare(models, world.palette, headWork.base, 1, &headWork.mesh) != 0) {
 		scene_free_base(headWork.base);
@@ -60,6 +64,7 @@ static void headRun(ModelSource* models) {
 }
 
 static void requestHead(void) {
+	if (retryWaits(RETRY_HEAD, 0)) return;
 	headWork.version = headVersion;
 	headWork.npc = NULL;
 	const NetLook* l = &net.looks[NET_SELF_ID];
@@ -82,6 +87,10 @@ static void collectHead(void) {
 		if (headWork.bones) anim_free_bones(headWork.bones);
 		return;
 	}
+	if (!headWork.base && headWork.failed) {
+		retryLater(RETRY_HEAD, 0);
+		return;
+	}
 	headWanted = false;
 	if (!headWork.base) return;
 	headBase = headWork.base;
@@ -90,6 +99,7 @@ static void collectHead(void) {
 	headPose = malloc(sizeof(int32_t) * 3 * (size_t)(headBase->vertexCount + 1));
 	headReady = headPose != NULL;
 	headDrawnFrame = -1;
+	headFitted = -2;
 	headFrame = 0;
 	headFrameAt = (u32)nowMs();
 	headSeq = headWantedSeq();
@@ -119,6 +129,10 @@ static void poseHead(const SeqDef* seq) {
 	if (seq && headBones) {
 		AnimStep step = {seq, headFrame, headNext(seq), headGone};
 		anim_apply_between(headBones, vx, vy, vz, NULL, &step);
+	}
+	if (headFitted != headSeq) {
+		headFitted = headSeq;
+		head_fit(&headMesh, vx, vy, count); // only once, or it would grow and shrink as it speaks
 	}
 	memset(headPixels, 0, sizeof(headPixels));
 	head_draw(&headMesh, vx, vy, vz, count, headPixels, HEAD_SIZE);

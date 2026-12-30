@@ -176,5 +176,23 @@ static bool oldPadTest(void) {
 		all &= ok;
 		gameFrames(100);
 	}
+	openControls();
+	for (int i = 0; i < 3; i++) {
+		static const int AT[3] = {230, 430, 640};
+		static const char* const NAMES[3] = {"old_binds1", "old_binds2", "old_binds3"};
+		pageScroll = AT[i];
+		panelDirty = true;
+		boxShot(GFX_BOTTOM, NAMES[i]);
+	}
+	bool taps = bindPick(6, KEY_L) && bindIs(9, KEY_CSTICK_UP); // Previous tab gets L, and Zoom out is left without a button
+	boxShot(GFX_BOTTOM, "old_binds4");
+	shutControls();
+	int tab = panelTab;
+	padKey(KEY_L);
+	taps = taps && panelTab != tab;
+	bindsReset();
+	bindsSave();
+	fprintf(testOut, "old_pad tab_on_l=%d\n", taps);
+	all &= taps;
 	return all;
 }

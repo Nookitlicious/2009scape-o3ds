@@ -6,6 +6,7 @@
 #define NPC_POOL_SIZE (6272u * 1024)
 #define NPC_MODEL_REGION (2560u * 1024) // models get this much, poses the rest, so neither starves the other
 #define NPC_BLEND_REGION 0u // for poses between two frames, which are not made in this version: everyone moves in the steps the animations have
+#define NPC_BLEND_BANK (NPC_BLEND_REGION / 2) // in one half, while the GPU still draws the last picture from the other
 // Poses fill one half at a time. When it is full the other half is reused, so the poses on screen stay valid.
 #define NPC_POSE_BANK ((NPC_POOL_SIZE - NPC_MODEL_REGION - NPC_BLEND_REGION) / 2)
 #define NPC_MODEL_MAX 160
@@ -61,6 +62,8 @@ static long fadedPoses = 0; // for the self-test
 // reads them after the frame ends. So a reset waits here until the GPU has finished and no draw is queued.
 static void movingUpdate(void);
 static void blendUpdate(void);
+static int blendBank = 0;
+static bool blendReady = false; // people are posed for the picture that is about to begin
 static bool npcPoseResetWanted = false, npcModelResetWanted = false;
 
 static const NpcDef* npcShown(int type) {
@@ -221,7 +224,6 @@ static void poseReach(const NpcModel* m, const int32_t* vx, const int32_t* vz, s
 
 static void writePose(const NpcModel* m, int32_t* vx, int32_t* vy, int32_t* vz, const u8* colours, u8* out) {
 	writeCorners(m, vx, vy, vz, colours, out);
-	GSPGPU_FlushDataCache(out, m->cornerCount * VERT_SIZE);
 }
 
 static bool copyToScratch(const NpcModel* m) {
@@ -261,12 +263,19 @@ static const u8* poseColours(const NpcModel* m, const AnimStep* motion, const An
 static void brightnessUpdate(void);
 static int brightnessShown;
 
+// Most pictures need none of the memory the GPU is using changed, and then people are posed while it works.
+static void poseAhead(void) {
+	blendReady = !npcModelResetWanted && !npcPoseResetWanted;
+	if (blendReady) blendUpdate();
+}
+
 static void applyPoolResets(void) {
 	brightnessUpdate();
 	if (npcModelResetWanted) compactModels();
 	if (npcPoseResetWanted) switchPoseBank();
 	npcModelResetWanted = npcPoseResetWanted = false;
-	blendUpdate();
+	if (!blendReady) blendUpdate();
+	blendReady = false;
 	movingUpdate();
 }
 
@@ -282,6 +291,7 @@ static struct {
 	bool player;
 	NpcModel model;
 	u16* indices;
+	bool failed;   // for want of memory
 	bool madeRoom; // room has been made for it once already
 	int fades;     // from anim_fade_labels
 	u8 labels[256];
@@ -296,6 +306,7 @@ static void bodyRun(ModelSource* models) {
 	m.def = body.def;
 	m.effect = body.effect;
 	body.indices = NULL;
+	model_short = 0;
 	SceneBase* b = body.effect ? scene_build_effect(models, body.effect) : body.item ? scene_build_item(models, body.item) : body.player ? scene_build_player(models, &body.look) : scene_build_npc(models, body.def);
 	if (b) {
 		size_t corners = (size_t)b->triangleCount * 3;
@@ -303,7 +314,9 @@ static void bodyRun(ModelSource* models) {
 		m.colours = malloc(corners * 4 + 4);
 		m.across = malloc(corners * 2 + 2);
 		body.indices = malloc(corners * 2 + 2);
-		if (b->triangleBones && (body.effect || body.fades)) m.cornerBone = malloc(corners + 1);
+		bool wantsBone = b->triangleBones && (body.effect || body.fades);
+		if (wantsBone) m.cornerBone = malloc(corners + 1);
+		bool gotBone = m.cornerBone != NULL;
 		int count = m.cornerVertex && m.colours && m.across && body.indices ? mesh_index_model(models, world.palette, b, m.cornerVertex, m.cornerBone, body.effect ? NULL : body.labels, m.across, m.colours, body.indices, &m.indexCount, m.pieces, &m.pieceCount) : -1;
 		if (count > 0) {
 			m.cornerCount = (u32)count;
@@ -332,8 +345,12 @@ static void bodyRun(ModelSource* models) {
 		} else {
 			m.indexCount = 0;
 		}
+		if (count <= 0 && corners > 0 && !(m.cornerVertex && m.colours && m.across && body.indices)) model_short = 1;
+		if ((count > 0 && !m.bones && b->vertexBones) || (wantsBone && !gotBone)) model_short = 1;
 		scene_free_base(b);
 	}
+	body.failed = model_short;
+	if (body.failed) readFailed("body", (int)body.key);
 	body.model = m;
 }
 
@@ -358,7 +375,7 @@ static bool bodyLabels(const BasDef* bas) {
 
 // Asks for a body, unless another is still being built. Whoever needs it asks again every frame.
 static void requestBody(u64 key, const NpcDef* d, const PlayerLook* look, const ObjDef* item) {
-	if (!npcPool || bodyJob.state != JOB_IDLE || prefs[1] != brightnessShown || (!d && !look && !item)) return;
+	if (!npcPool || bodyJob.state != JOB_IDLE || retryWaits(RETRY_BODY, 0) || prefs[1] != brightnessShown || (!d && !look && !item)) return;
 	body.effect = NULL;
 	if (!bodyLabels(d ? anim_get_bas(d->basId) : look ? anim_get_bas(look->basId) : NULL)) return;
 	body.key = key;
@@ -373,7 +390,7 @@ static void requestBody(u64 key, const NpcDef* d, const PlayerLook* look, const 
 }
 
 static void requestEffect(u64 key, const EffectDef* d) {
-	if (!npcPool || bodyJob.state != JOB_IDLE || prefs[1] != brightnessShown) return;
+	if (!npcPool || bodyJob.state != JOB_IDLE || retryWaits(RETRY_BODY, 0) || prefs[1] != brightnessShown) return;
 	body.key = key;
 	body.def = NULL;
 	body.item = NULL;
@@ -388,6 +405,14 @@ static void collectBody(void) {
 	if (bodyJob.state != JOB_DONE || npcModelResetWanted) return;
 	__dmb();
 	NpcModel* m = &body.model;
+	if (body.failed) {
+		freeModelParts(m);
+		free(body.indices);
+		body.indices = NULL;
+		retryLater(RETRY_BODY, 0);
+		bodyJob.state = JOB_IDLE;
+		return;
+	}
 	size_t indexBytes = ((size_t)m->indexCount * 2 + 15) & ~(size_t)15, cornerBytes = ((size_t)m->cornerCount * VERT_SIZE + 15) & ~(size_t)15;
 	bool full = npcModelCount == NPC_MODEL_MAX || (m->indexCount && indexBytes + cornerBytes > NPC_MODEL_REGION - npcPoolBottom);
 	if (full && !body.madeRoom) {
@@ -424,25 +449,30 @@ static void collectBody(void) {
 // Animations come in sets of frames, each a read from the SD card.
 static int framesId;
 static AnimFrameset* framesRead = NULL;
-static bool framesClearWanted = false;
+static int framesBad = 0; // it could not be read this time
+static long framesTestFail = 0; // for the self-test: so many reads fail
+static long framesFailed = 0; // reads that came to nothing, mostly for want of memory
 
 static void framesRun(ModelSource* models) {
 	(void)models;
-	framesRead = anim_read_frameset(framesId);
+	framesRead = anim_read_frameset(framesId, &framesBad);
+	if (framesTestFail > 0) {
+		framesTestFail--;
+		anim_free_frameset(framesRead);
+		framesRead = NULL;
+		framesBad = 1;
+	}
+	if (framesBad) readFailed("animation", framesId); // here, since the card is too slow for the game to wait for
 }
 
 static void requestFrames(int id) {
-	if (framesJob.state != JOB_IDLE) return;
+	if (framesJob.state != JOB_IDLE || retryWaits(RETRY_FRAMES, id)) return;
 	framesId = id;
 	loaderStart(&framesJob);
 }
 
-// Drops every loaded animation. Without waiting, it happens as soon as the loader is not reading one.
-static void forgetAnimations(bool wait) {
-	if (framesJob.state == JOB_QUEUED && !wait) {
-		framesClearWanted = true;
-		return;
-	}
+// Drops every loaded animation.
+static void forgetAnimations(void) {
 	loaderWait(&framesJob);
 	if (framesJob.state == JOB_DONE) {
 		anim_free_frameset(framesRead);
@@ -450,17 +480,17 @@ static void forgetAnimations(bool wait) {
 		framesJob.state = JOB_IDLE;
 	}
 	anim_clear_framesets();
-	framesClearWanted = false;
 }
 
 static void collectFrames(void) {
 	if (framesJob.state != JOB_DONE) return;
-	if (framesClearWanted) {
-		forgetAnimations(true);
-		return;
-	}
 	__dmb();
-	anim_add_frameset(framesId, framesRead);
+	if (framesBad) {
+		framesFailed++;
+		retryLater(RETRY_FRAMES, framesId); // whoever needs it keeps their last pose until then
+	} else {
+		anim_add_frameset(framesId, framesRead);
+	}
 	framesRead = NULL;
 	framesJob.state = JOB_IDLE;
 }
@@ -499,6 +529,9 @@ static bool poseHasTurn(const NetNpc* n) {
 static const u8* npcPose(const NpcModel* m, const SeqDef* primary, int primaryFrame, const SeqDef* secondary, int secondaryFrame) {
 	if (!primary && !secondary) return m->restPose;
 	if (!m->bones && !m->cornerBone) return m->restPose;
+	// Asked first, so that the frames of a pose made long ago count as used too.
+	int missing = -1;
+	bool here = anim_frame_ready(primary, primaryFrame, &missing) & anim_frame_ready(secondary, secondaryFrame, &missing);
 	int slot = (int)(m - npcModels);
 	u32 keyA = (u32)(slot + 1) << 16 | (u32)(primary ? primary->id + 1 : 0);
 	u32 keyB = (u32)(secondaryFrame & 0xFF) << 24 | (u32)(secondary ? secondary->id + 1 : 0) << 8 | (u32)(primaryFrame & 0xFF);
@@ -508,8 +541,7 @@ static const u8* npcPose(const NpcModel* m, const SeqDef* primary, int primaryFr
 		at = (at + 1) % NPC_POSE_SLOTS;
 	}
 
-	int missing = -1;
-	if (!anim_frame_ready(primary, primaryFrame, &missing) || !anim_frame_ready(secondary, secondaryFrame, &missing)) {
+	if (!here) {
 		requestFrames(missing);
 		return NULL;
 	}
@@ -542,6 +574,22 @@ static void entitySound(const NetNpc* n, const SeqDef* s, int frame) {
 	seqSound(s, frame, n->viewX, n->viewY, n == &net.self);
 }
 
+// The server asks for a long action again at about the time it ends: a swing of a pickaxe takes 8.8 seconds, and it is asked
+// for every 9. The original does nothing with that while the last one is still playing, and once the game is a moment behind,
+// after a slow frame or a late message, they stand still for all of the next one. So one that comes this near the
+// end counts, and plays once more after it.
+#define SEQ_AGAIN_CYCLES 50
+
+static bool seqNearlyOver(const NetNpc* n, const SeqDef* s) {
+	if (s->replaycount != 1 || !s->frames || n->seqDelay > 0) return false;
+	int left = -n->seqClock, all = 0;
+	for (int i = 0; i < s->frameCount; i++) {
+		all += s->delays[i];
+		if (i >= n->seqFrame) left += s->delays[i];
+	}
+	return left <= SEQ_AGAIN_CYCLES && left <= all / 2; // a short one that has hardly begun is not asked for twice
+}
+
 static void startSeq(NetNpc* n, int id, int delay) {
 	const SeqDef* next = id == -1 ? NULL : anim_get_seq(id);
 	if (n->seqId == id && id != -1) {
@@ -553,6 +601,7 @@ static void startSeq(NetNpc* n, int id, int delay) {
 			entitySound(n, next, 0);
 		} else if (next && next->exactmove == 2) {
 			n->seqReplay = 0;
+			n->seqAgain = seqNearlyOver(n, next);
 		}
 		return;
 	}
@@ -563,6 +612,7 @@ static void startSeq(NetNpc* n, int id, int delay) {
 		n->seqClock = 0;
 		n->seqReplay = 0;
 		n->seqDelay = delay;
+		n->seqAgain = 0;
 		n->actionSteps = n->pathCount;
 		entitySound(n, next, 0);
 	}
@@ -606,7 +656,10 @@ static void tickAnimations(NetNpc* n) {
 				n->seqFrame++;
 				entitySound(n, s, n->seqFrame);
 			}
-			if (n->seqFrame >= s->frameCount) {
+			if (n->seqFrame >= s->frameCount && n->seqAgain) {
+				n->seqAgain = n->seqFrame = 0;
+				entitySound(n, s, 0);
+			} else if (n->seqFrame >= s->frameCount) {
 				n->seqFrame -= s->replayoff;
 				n->seqReplay++;
 				if (n->seqReplay >= s->replaycount || n->seqFrame < 0 || n->seqFrame >= s->frameCount) n->seqId = -1;
@@ -943,15 +996,15 @@ static const u8* blendPose(const NpcModel* m, const AnimStep* motion, const Anim
 	}
 	if (!m->bones && !m->cornerBone) return NULL;
 	size_t bytes = ((size_t)m->cornerCount * VERT_SIZE + 15) & ~(size_t)15;
-	if (blendUsed + bytes > NPC_BLEND_REGION) {
+	if (blendUsed + bytes > NPC_BLEND_BANK) {
 		blendsNoRoom++;
 		return NULL;
 	}
 	if (!copyToScratch(m)) return NULL;
-	u8* out = npcPool + NPC_MODEL_REGION + blendUsed;
+	u8* out = npcPool + NPC_MODEL_REGION + (size_t)blendBank * NPC_BLEND_BANK + blendUsed;
 	int32_t *vx = poseScratch, *vy = poseScratch + poseScratchSize, *vz = poseScratch + poseScratchSize * 2;
 	anim_apply_between(m->bones, vx, vy, vz, motion, action);
-	writeCorners(m, vx, vy, vz, poseColours(m, motion, action), out); // blendUpdate sends them all to memory at once
+	writeCorners(m, vx, vy, vz, poseColours(m, motion, action), out); // the end of the picture sends all of them to memory
 	blendUsed += bytes;
 	blendsMade++;
 	return out;
@@ -985,13 +1038,14 @@ static void blendConsider(NetNpc* n, BlendChoice* nearest, int* count) {
 
 static void blendEffects(void);
 
-// Runs at the start of a picture, when the GPU has finished with the last one.
+// Runs before a picture, also while the GPU is still busy with the last one.
 static void blendUpdate(void) {
 	static BlendChoice nearest[BLEND_MAX];
 	if (!online || !npcPool || NPC_BLEND_REGION == 0) return;
 	u64 tick = svcGetSystemTick();
 	int count = 0;
 	blendUsed = 0;
+	blendBank ^= 1;
 	blendConsider(&net.self, nearest, &count);
 	for (int i = 0; i < net.npcCount; i++) blendConsider(&net.npcs[i], nearest, &count);
 	for (int i = 0; i < net.playerCount; i++) blendConsider(&net.players[i], nearest, &count);
@@ -1022,7 +1076,6 @@ static void blendUpdate(void) {
 		}
 	}
 	blendEffects();
-	if (blendUsed) GSPGPU_FlushDataCache(npcPool + NPC_MODEL_REGION, (u32)blendUsed);
 	if (ms > blendMsMax) blendMsMax = ms;
 }
 
@@ -1053,6 +1106,7 @@ static void updatePlayer(NetNpc* n, const NetLook* l, int cycles) {
 
 static void updateNpcs(double frameMs) {
 	poseBudget();
+	anim_clock = (u32)nowMs();
 	collectBody();
 	collectFrames();
 	if (noRoomAt && (u32)nowMs() - (u32)noRoomAt >= NO_ROOM_RETRY_MS) {
@@ -1103,7 +1157,7 @@ static bool sphereVisible(float x, float y, float z, float r) {
 
 // ground is the height it stands at, in tiles.
 static void drawModelAt(const NpcModel* m, const void* pose, float x, float y, float ground, float angleUnits, const C3D_Mtx* mvp, float limit) {
-	if (!m->indexCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) return;
+	if (!m->indexCount || commandsUsed() > CMDBUF_LIMIT) return;
 	float px = x - targetX, pz = -y - targetZ;
 	if (sqrtf(px * px + pz * pz) > limit) return;
 	// Animation can reach beyond the resting shape.
@@ -1133,7 +1187,7 @@ static void drawModelAt(const NpcModel* m, const void* pose, float x, float y, f
 }
 
 static void drawModelPlaced(const NpcModel* m, const void* pose, const Placing* at, const C3D_Mtx* mvp, float limit) {
-	if (!m->indexCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) return;
+	if (!m->indexCount || commandsUsed() > CMDBUF_LIMIT) return;
 	float px = at->x - targetX, pz = -at->y - targetZ;
 	if (sqrtf(px * px + pz * pz) > limit) return;
 	// Turned any way, and with room for the animation to reach further.

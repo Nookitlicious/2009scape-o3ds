@@ -28,6 +28,7 @@ typedef struct {
 
 struct AnimFrameset {
 	int id, capacity;
+	uint32_t usedAt; // on anim_clock
 	AnimFrame** frames;
 	struct AnimFrameset* next;
 };
@@ -43,6 +44,7 @@ static Js5Buffer* seqGroups = NULL;
 static uint32_t seqGroupCount = 0;
 static AnimFrameset* framesets[FRAMESET_BUCKETS];
 static AnimBase* bases = NULL;
+uint32_t anim_clock = 0;
 static int sinTable[2048], cosTable[2048];
 
 static int g1(Buf* b) { return b->pos < b->size ? b->data[b->pos++] : (b->pos++, 0); }
@@ -148,7 +150,12 @@ const SeqDef* anim_get_seq(int id) {
 	if (!s) return NULL;
 	s->id = id;
 	Js5Buffer file = {0, 0};
-	if (js5_group_file(&cache->index[ARCHIVE_SEQS], group, &seqGroups[group], (uint32_t)(id & 127), &file) == 0) {
+	int rc = js5_group_file(&cache->index[ARCHIVE_SEQS], group, &seqGroups[group], (uint32_t)(id & 127), &file);
+	if (rc == JS5_NO_MEMORY) {
+		free(s);
+		return NULL; // not kept, so that it is there the next time
+	}
+	if (rc == 0) {
 		seq_decode(s, file.data, file.size);
 		free(file.data);
 	} else {
@@ -239,7 +246,12 @@ const BasDef* anim_get_bas(int id) {
 	if (!d) return &none;
 	*d = none;
 	Js5Buffer file = {0, 0};
-	if (js5_group_file(&cache->index[ARCHIVE_CONFIG], CONFIG_BAS_GROUP, &group, (uint32_t)id, &file) == 0) {
+	int rc = js5_group_file(&cache->index[ARCHIVE_CONFIG], CONFIG_BAS_GROUP, &group, (uint32_t)id, &file);
+	if (rc == JS5_NO_MEMORY) {
+		free(d);
+		return &none;
+	}
+	if (rc == 0) {
 		bas_decode(d, file.data, file.size);
 		free(file.data);
 	}
@@ -248,6 +260,14 @@ const BasDef* anim_get_bas(int id) {
 }
 
 // ---- framesets ----
+
+static void free_base(AnimBase* b) {
+	for (int i = 0; b->bones && i < b->transforms; i++) free(b->bones[i]);
+	free(b->bones);
+	free(b->boneCounts);
+	free(b->types);
+	free(b);
+}
 
 static const AnimBase* get_base(int id) {
 	for (AnimBase* b = bases; b; b = b->next) if (b->id == id) return b;
@@ -258,18 +278,32 @@ static const AnimBase* get_base(int id) {
 	if (rc != 0) return NULL;
 	Buf in = {file.data, file.size, 0};
 	AnimBase* b = calloc(1, sizeof(AnimBase));
+	if (!b) {
+		free(file.data);
+		return NULL;
+	}
 	b->id = id;
 	b->transforms = g1(&in);
 	int n = b->transforms;
 	b->types = malloc((size_t)n + 1);
 	b->boneCounts = malloc((size_t)n + 1);
 	b->bones = calloc((size_t)n + 1, sizeof(uint8_t*));
+	if (!b->types || !b->boneCounts || !b->bones) {
+		free_base(b);
+		free(file.data);
+		return NULL;
+	}
 	for (int i = 0; i < n; i++) b->types[i] = (uint8_t)g1(&in);
 	in.pos += (size_t)n;     // shadow flags
 	in.pos += (size_t)n * 2; // part masks
 	for (int i = 0; i < n; i++) b->boneCounts[i] = (uint8_t)g1(&in);
 	for (int i = 0; i < n; i++) {
 		b->bones[i] = malloc((size_t)b->boneCounts[i] + 1);
+		if (!b->bones[i]) {
+			free_base(b);
+			free(file.data);
+			return NULL;
+		}
 		for (int j = 0; j < b->boneCounts[i]; j++) b->bones[i][j] = (uint8_t)g1(&in);
 	}
 	free(file.data);
@@ -335,7 +369,10 @@ static AnimFrame* frame_decode(const uint8_t* src, size_t size) {
 }
 
 static const AnimFrameset* find_frameset(int id) {
-	for (AnimFrameset* f = framesets[id & (FRAMESET_BUCKETS - 1)]; f; f = f->next) if (f->id == id) return f;
+	for (AnimFrameset* f = framesets[id & (FRAMESET_BUCKETS - 1)]; f; f = f->next) if (f->id == id) {
+		f->usedAt = anim_clock;
+		return f;
+	}
 	return NULL;
 }
 
@@ -343,10 +380,14 @@ int anim_frameset_loaded(int id) {
 	return find_frameset(id) != NULL;
 }
 
-AnimFrameset* anim_read_frameset(int id) {
+AnimFrameset* anim_read_frameset(int id, int* failed) {
+	*failed = 1;
 	if (!cache || js5_load_index(cache, ARCHIVE_FRAMES) != 0) return NULL;
 	const Js5Index* index = &cache->index[ARCHIVE_FRAMES];
-	if (id < 0 || (uint32_t)id >= index->capacity || !index->groups[id].present) return NULL;
+	if (id < 0 || (uint32_t)id >= index->capacity || !index->groups[id].present) {
+		*failed = 0;
+		return NULL;
+	}
 	const Js5Group* g = &index->groups[id];
 	Js5Buffer group = {0, 0};
 	if (js5_read_group(cache, ARCHIVE_FRAMES, (uint32_t)id, NULL, &group) != 0) return NULL;
@@ -367,11 +408,15 @@ AnimFrameset* anim_read_frameset(int id) {
 	for (uint32_t i = 0; i < g->size; i++) {
 		uint32_t fileId = g->fileIds ? g->fileIds[i] : i;
 		Js5Buffer file = {0, 0};
-		if (js5_group_file(index, (uint32_t)id, &group, fileId, &file) != 0) continue;
-		set->frames[fileId] = frame_decode(file.data, file.size);
+		if (js5_group_file(index, (uint32_t)id, &group, fileId, &file) == 0) set->frames[fileId] = frame_decode(file.data, file.size);
 		free(file.data);
+		if (set->frames[fileId]) continue;
+		anim_free_frameset(set);
+		free(group.data);
+		return NULL;
 	}
 	free(group.data);
+	*failed = 0;
 	return set;
 }
 
@@ -386,6 +431,7 @@ void anim_add_frameset(int id, AnimFrameset* set) {
 		set->id = id;
 	}
 	int bucket = id & (FRAMESET_BUCKETS - 1);
+	set->usedAt = anim_clock;
 	set->next = framesets[bucket];
 	framesets[bucket] = set;
 }
@@ -401,6 +447,21 @@ void anim_free_frameset(AnimFrameset* f) {
 	free(f);
 }
 
+void anim_drop_unused(uint32_t ms) {
+	for (int i = 0; i < FRAMESET_BUCKETS; i++) {
+		for (AnimFrameset** at = &framesets[i]; *at;) {
+			AnimFrameset* f = *at;
+			if (anim_clock - f->usedAt <= ms) {
+				at = &f->next;
+				continue;
+			}
+			*at = f->next;
+			anim_free_frameset(f);
+		}
+	}
+	// The skeletons stay, since one may be in use by the set being read. They are small.
+}
+
 void anim_clear_framesets(void) {
 	for (int i = 0; i < FRAMESET_BUCKETS; i++) {
 		AnimFrameset* f = framesets[i];
@@ -413,11 +474,7 @@ void anim_clear_framesets(void) {
 	}
 	while (bases) {
 		AnimBase* next = bases->next;
-		for (int i = 0; i < bases->transforms; i++) free(bases->bones[i]);
-		free(bases->bones);
-		free(bases->boneCounts);
-		free(bases->types);
-		free(bases);
+		free_base(bases);
 		bases = next;
 	}
 }
@@ -567,6 +624,11 @@ static const AnimFrame* frame_of(const SeqDef* seq, int frame) {
 	const AnimFrameset* set = find_frameset((int)(packed >> 16));
 	int index = (int)(packed & 0xFFFF);
 	return set && index < set->capacity ? set->frames[index] : NULL;
+}
+
+int anim_frame_blank(const SeqDef* seq, int frame) {
+	int missing;
+	return seq && frame >= 0 && frame < seq->frameCount && anim_frame_ready(seq, frame, &missing) && !frame_of(seq, frame);
 }
 
 static void apply_both(const BoneTable* bones, int32_t* vx, int32_t* vy, int32_t* vz, const AnimFrame* first, const AnimFrame* second, const uint8_t* group) {

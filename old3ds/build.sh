@@ -30,7 +30,9 @@ for a in banner icon; do if [ -f ../app/cia/art/$a.png ]; then cp ../app/cia/art
 sound=$art/silence.wav; if [ -f ../app/cia/art/jingle.wav ]; then sound=../app/cia/art/jingle.wav; fi
 bannertool makebanner -i $art/banner.png -a $sound -o $art/banner.bnr
 bannertool makesmdh -s "2009scape Old 3DS" -l "2009scape Old 3DS" -p "deathbygin" -i $art/icon.png -o $art/icon.smdh
+# The numbers of the version, as for the usual one.
+IFS=. read -r major minor micro <<< "$(sed -n 's/^#define APP_VERSION "\([0-9.]*\).*/\1/p' source/version.h)"
 for kind in cia cci; do
-	makerom -f $kind -o out/$name.$kind $([ $kind = cia ] && echo "-major 1 -minor 0 -micro 0") -target t -exefslogo -elf $stage/app/$name.elf -rsf cia/rs3ds_old.rsf -icon $art/icon.smdh -banner $art/banner.bnr
+	makerom -f $kind -o out/$name.$kind $([ $kind = cia ] && echo "-major $major -minor ${minor:-0} -micro ${micro:-0}") -target t -exefslogo -elf $stage/app/$name.elf -rsf cia/rs3ds_old.rsf -icon $art/icon.smdh -banner $art/banner.bnr
 done
 ls -la out/$name.*

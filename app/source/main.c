@@ -3,6 +3,7 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,6 +50,13 @@ u32 __ctru_heap_size = 56 * 1024 * 1024;
 #define CMDBUF_SIZE 0x80000
 #define CMDBUF_LIMIT 0.85f
 
+// How full it is at this moment, from 0 to 1, while a frame is made. The one in citro3d only counts when a frame is split or
+// ended, so in between it says how full it was some time before.
+static float commandsUsed(void) {
+	const u32 all = CMDBUF_SIZE / 4;
+	return (float)(all - gpuCmdBufSize + gpuCmdBufOffset) / (float)all;
+}
+
 #define SKY_NEAR 0.5f // the planes of the projection, in tiles
 #define SKY_FAR 90.0f
 #define MAX_CHUNKS MESH_MAX_CHUNKS
@@ -73,7 +81,8 @@ typedef struct {
 	u32 runCount;
 	u16 seen;        // which cells are in view
 	Cell cells[16];  // 2x2-tile cells in Morton order
-	Cell groups[4];  // 4x4-tile groups: each covers four consecutive cells
+	const MeshBoxes* boxes; // round the parts of the cells
+	u32 out[16];     // which parts of each cell in view are not in view themselves
 	u16 gone[16];    // which floors and tiles of each cell are left out, four bits to a floor
 } Chunk;
 
@@ -82,7 +91,7 @@ static const char* const SCENE_NAMES[] = {"lumbridge", "varrock", "grand_exchang
 static const int SCENE_TILES[SCENE_COUNT][2] = {{3222, 3218}, {3213, 3428}, {3165, 3487}};
 static const int RADII[] = {15, 20, 25, 28};
 #define RADIUS_COUNT 4
-static const char* const MODE_NAMES[] = {"full", "no_decor"};
+static const char* const MODE_NAMES[] = {"before", "after"}; // the benchmark compares drawing whole cells with leaving out what is not in view
 #define MODE_COUNT 2
 
 static Chunk chunks[MAX_CHUNKS];
@@ -98,16 +107,17 @@ static char loadReport[400] = "";
 static u16* mapImage; // the scene at 4 pixels per tile, north up
 static float targetX, targetZ, targetH; // view space, in tiles
 static float yaw = 0.0f, pitch = 0.6f, zoom = 13.0f;
-static int sceneIndex = 0, radiusIndex = 1, modeIndex = 0;
+static int sceneIndex = 0, radiusIndex = 2, modeIndex = 0;
 static int uLoc_mvp;
 static shaderProgram_s gameProgram;
 static C3D_Mtx modelScale;
-static u32 trisSubmitted, drawCalls;
-static float cmdPeak = 0;
+static u32 trisSubmitted, trisOfMap, drawCalls;
+static float cmdPeak = 0, commandsLast = 0;
 static u32 drawCallsPeak = 0;
 static long cmdFramesCut = 0;
 static char statusLine[96] = "";
 static bool noViewTest = false;
+static bool wholeCells = false; // for comparisons: draws all of a cell when any of it may be in view, as before
 static float viewTestScale = 1.0f; // below 1 only for the self-test negative control
 static bool gameOnBottom = false, panelDirty = true, online = false, runMode = false;
 static float cursorX = 200.0f, cursorY = 120.0f;
@@ -150,6 +160,7 @@ static bool selfTest = false; // set only while the self-test runs
 static void testLog(const char* text);
 static void meshHashAll(void);
 static void meshHashLater(void);
+static void meshHashNone(void);
 static void forgetHidden(void);
 static void meshMarkChanged(const void* address, size_t size);
 
@@ -167,6 +178,7 @@ static long nowMs(void) {
 
 static void loadingTo(const char* text, const char* note, int percent);
 static bool mapVisible(void);
+#include "log.inc"
 #include "loader.inc"
 #include "mapload.inc"
 #include "camera.inc"
@@ -209,6 +221,7 @@ static void setTexture(int id);
 static void drawPieces(const MeshPiece* pieces, int count, const u16* indices);
 static bool texturesStep(void);
 static int textureNow;
+static bool ripplesHeld = false; // keeps moving water and flickering lamps still, for comparisons in the self-test
 static bool alphaTestHeld;
 static void skipFaded(bool on);
 static void updateTip(void);
@@ -249,7 +262,12 @@ static void drawHead(u8* fb, int width);
 static void updateHead(void);
 static void resetHead(void);
 static void applyPoolResets(void);
+static void poseAhead(void);
+static void watchTick(bool sceneReady);
+static bool watchTestLost;
 static void waitForGpu(void);
+static void changesStep(void);
+static bool gpuResting = false; // a picture has been begun, and nothing is drawn in it yet
 static void movingDraw(const C3D_Mtx* mapMvp);
 static void lampsForSquare(int chunk);
 static void lampsNone(void);
@@ -267,6 +285,7 @@ static void drawPage(u8* fb, int width);
 static bool pressPage(int x, int y, int width);
 static void pressPageCell(int x, int y, int width);
 static bool openPageMenu(int x, int y, int width);
+static bool pageCursorMenu(int x, int y, int width);
 static bool runPage(const void* entry);
 static int* pageList(int* top, int* bottom, int* total);
 static void updateStore(void);
@@ -305,6 +324,10 @@ static void updateScreens(void);
 static void updateOverlays(double frameMs);
 static void updateOrbs(void);
 static void putOrbs(int width);
+static void putPlugins(int width);
+static void putStatusBar(int width);
+static int barRoom(void); // what the status bar takes of the top of the game
+static void putSwapButton(int width);
 static void drawOverlayPicture(void);
 static void putOverlays(int width, double cycles, int* at);
 static void drawOverlayPart(int from, int to);
@@ -327,6 +350,10 @@ static bool journalActive(void);
 static bool pressList(int x, int y, int width);
 static bool listTouchBegin(int x, int y, int width);
 static bool listTouching(void);
+static bool panelTipTouchBegin(int x, int y);
+static bool panelTipTouching(void);
+static void panelTipCancel(void);
+static void handlePanelTipTouch(u32 held, touchPosition touch);
 static void listTouchCancel(void);
 static void handleListTouch(u32 held, touchPosition touch);
 static int statsPlaceAt(int px, int py, int width);
@@ -399,14 +426,14 @@ static void drawTexturedMap(int stream) {
 	const bool water = waterShown();
 	for (u32 i = 0; i < chunkCount; i++) {
 		const Chunk* c = &chunks[i];
-		if (!c->seen || !c->runCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!c->seen || !c->runCount || commandsUsed() > CMDBUF_LIMIT) continue;
 		drawRun.chunk = c;
 		drawRun.bound = false;
 		lampsForSquare((int)i);
 		for (u32 r = 0; r < c->runCount; r++) {
 			const MeshRun* run = &c->runs[r];
 			if (run->texture >= MESH_WATER && water) break; // which comes last, and is drawn later
-			if (!(c->seen >> run->cell & 1) || (c->gone[run->cell] >> (run->part & 15) & 1) || (stream && run->part >= MESH_CELL_PARTS / 2)) continue;
+			if (!(c->seen >> run->cell & 1) || (c->gone[run->cell] >> (run->part & 15) & 1) || (c->out[run->cell] >> run->part & 1) || (stream && run->part >= MESH_CELL_PARTS / 2)) continue;
 			int texture = run->texture & (MESH_WATER - 1);
 			if (texture != textureNow) {
 				drawRunEnd();
@@ -419,7 +446,60 @@ static void drawTexturedMap(int stream) {
 	setTexture(-1);
 }
 
-static void drawScene(void) {
+// The sides of what the camera sees, in the units of the map. A point is on the inner side of one when the sum is not below nought.
+#define VIEW_SIDES 5
+static struct {
+	float n[VIEW_SIDES][3], d[VIEW_SIDES];
+	u8 far[VIEW_SIDES][3]; // which corner of a box is furthest in, as places in its six numbers
+} viewSides;
+
+static void viewSide(int i, float x, float y, float z, float eyeX, float eyeY, float eyeZ, float from) {
+	float n[3] = {x, -y, -z}; // the map has y and z the other way round
+	for (int k = 0; k < 3; k++) {
+		viewSides.n[i][k] = n[k];
+		viewSides.far[i][k] = (u8)(n[k] > 0 ? k + 3 : k);
+	}
+	viewSides.d[i] = (4.0f - from * 128.0f) - 128.0f * (x * eyeX + y * eyeY + z * eyeZ); // and a little room for rounding
+}
+
+// The same sides in the steps of one chunk's boxes.
+static float boxSides[VIEW_SIDES][4];
+
+static void boxSidesFor(const MeshBoxes* b) {
+	for (int i = 0; i < VIEW_SIDES; i++) {
+		const float* n = viewSides.n[i];
+		for (int k = 0; k < 3; k++) boxSides[i][k] = n[k] * (float)(1 << b->shift[k]);
+		boxSides[i][3] = viewSides.d[i] + n[0] * b->middle[0] + n[1] * b->middle[1] + n[2] * b->middle[2];
+	}
+}
+
+static bool boxInView(const MeshBox* box) {
+	const s8* at = (const s8*)box; // low and then high
+	for (int i = 0; i < VIEW_SIDES; i++) {
+		const float* n = boxSides[i];
+		const u8* far = viewSides.far[i];
+		if (n[0] * at[far[0]] + n[1] * at[far[1]] + n[2] * at[far[2]] + n[3] < 0) return false;
+	}
+	return true;
+}
+
+// Which parts of a cell are not in view. The boxes of the cells before it have to be passed over.
+static u32 partsOut(const MeshBoxes* b, int cell) {
+	const MeshBox* box = b->boxes;
+	for (int i = 0; i < cell; i++) box += __builtin_popcount(b->used[i]);
+	u32 out = 0;
+	for (u32 left = b->used[cell]; left; left &= left - 1, box++) if (!boxInView(box)) out |= left & -left;
+	return out;
+}
+
+static struct {
+	View from;
+	C3D_Mtx mvp, mapMvp;
+	float fY, cosP, radius, mapX, mapZ;
+} sceneView;
+
+// Works out what is in view. Nothing here is read by the GPU, so it can still be busy with the last picture.
+static void chooseScene(void) {
 	const View from = viewNow();
 	const float cosP = cosf(from.pitch), sinP = sinf(from.pitch), eyeX = from.eyeX, eyeY = from.eyeY, eyeZ = from.eyeZ;
 	const float fX = -sinf(from.yaw) * cosP, fY = -sinP, fZ = -cosf(from.yaw) * cosP;
@@ -433,7 +513,6 @@ static void drawScene(void) {
 	// While the next map is built, the one on screen is measured from a different corner than everything else.
 	C3D_Mtx mapMvp = mvp;
 	if (mapShiftX || mapShiftY) Mtx_Translate(&mapMvp, -mapShiftX * 128.0f, 0.0f, -mapShiftY * 128.0f, true);
-	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uLoc_mvp, &mapMvp);
 
 	// Camera basis for the view test. The camera is tilted, so this must be a true 3D test:
 	// a flat test misses the wider view near the bottom corners of the screen.
@@ -457,25 +536,25 @@ static void drawScene(void) {
 	viewTest.tanV = tanV;
 	viewTest.kH = kH;
 	viewTest.kV = kV;
-	float radius = (float)RADII[radiusIndex];
-	int stream = modeIndex == 1 ? 1 : 0;
-	const bool coarse = false;
-	int units = coarse ? 4 : 16;
-	float nominalRadius = coarse ? 3.25f : 1.625f;
+	const float radius = (float)RADII[radiusIndex], nominalRadius = 1.625f;
 
 	roofUpdate(eyeX, eyeZ);
 	const float mapX = targetX + mapShiftX, mapZ = targetZ - mapShiftY, mapEyeX = eyeX + mapShiftX, mapEyeZ = eyeZ - mapShiftY;
-	trisSubmitted = 0;
-	drawCalls = 0;
-	bool cut = false;
+	viewSide(0, fX, fY, fZ, mapEyeX, eyeY, mapEyeZ, SKY_NEAR);
+	viewSide(1, fX * tanH + rX, fY * tanH, fZ * tanH + rZ, mapEyeX, eyeY, mapEyeZ, 0);
+	viewSide(2, fX * tanH - rX, fY * tanH, fZ * tanH - rZ, mapEyeX, eyeY, mapEyeZ, 0);
+	viewSide(3, fX * tanV + uX, fY * tanV + uY, fZ * tanV + uZ, mapEyeX, eyeY, mapEyeZ, 0);
+	viewSide(4, fX * tanV - uX, fY * tanV - uY, fZ * tanV - uZ, mapEyeX, eyeY, mapEyeZ, 0);
 	for (u32 i = 0; i < chunkCount; i++) {
 		Chunk* c = &chunks[i];
-		const Cell* list = coarse ? c->groups : c->cells;
 		c->seen = 0;
-		for (int u = 0; u < units; u++) {
+		if (watchTestLost) continue;
+		bool sidesKnown = false;
+		for (int u = 0; u < 16; u++) {
 			bool visible = false;
-			if (list[u].r > 0) {
-				const Cell* cell = &list[u];
+			const Cell* cell = &c->cells[u];
+			c->out[u] = 0;
+			if (cell->r > 0) {
 				float px = cell->nomX - mapX, pz = cell->nomZ - mapZ;
 				if (sqrtf(px * px + pz * pz) <= radius + nominalRadius) {
 					float dx = cell->cx - mapEyeX, dy = cell->cy - eyeY, dz = cell->cz - mapEyeZ;
@@ -483,11 +562,41 @@ static void drawScene(void) {
 					float across = fabsf(dx * rX + dz * rZ);
 					float upward = fabsf(dx * uX + dy * uY + dz * uZ);
 					visible = noViewTest || (depth >= 0.5f - cell->r && across - depth * tanH <= cell->r * kH && upward - depth * tanV <= cell->r * kV);
+					// One that is in view as a whole has no need for a closer look.
+					if (visible && !noViewTest && !wholeCells && mesh.parts && !(depth >= 0.5f + cell->r && across - depth * tanH <= -cell->r * kH && upward - depth * tanV <= -cell->r * kV)) {
+						if (!sidesKnown) boxSidesFor(c->boxes);
+						sidesKnown = true;
+						c->out[u] = partsOut(c->boxes, u);
+						visible = c->out[u] != c->boxes->used[u];
+					}
 				}
 			}
 			if (visible) c->seen |= 1u << u;
 		}
 	}
+	sceneView.from = from;
+	sceneView.mvp = mvp;
+	sceneView.mapMvp = mapMvp;
+	sceneView.fY = fY;
+	sceneView.cosP = cosP;
+	sceneView.radius = radius;
+	sceneView.mapX = mapX;
+	sceneView.mapZ = mapZ;
+}
+
+// A few triangles out of view cost less than starting anew after them.
+#define TOO_FEW_TO_SKIP (16 * 3)
+
+// Draws what chooseScene found.
+static void drawScene(void) {
+	const View from = sceneView.from;
+	const C3D_Mtx mvp = sceneView.mvp, mapMvp = sceneView.mapMvp;
+	const float eyeX = from.eyeX, eyeY = from.eyeY, eyeZ = from.eyeZ, fY = sceneView.fY, cosP = sceneView.cosP, radius = sceneView.radius, mapX = sceneView.mapX, mapZ = sceneView.mapZ;
+	const int stream = modeIndex == 1 ? 1 : 0;
+	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uLoc_mvp, &mapMvp);
+	trisSubmitted = 0;
+	drawCalls = 0;
+	bool cut = false;
 	// Straight ahead the map goes on for the radius past the player, and towards the sides of the screen it ends sooner.
 	float across = hypotf(eyeX - targetX, eyeZ - targetZ), ahead = across + radius, down = (eyeY - targetH) * -fY;
 	float turn = cosf(atanf(from.tanH)), beside = across * turn + sqrtf(fmaxf(radius * radius - across * across * (1.0f - turn * turn), 1.0f));
@@ -498,29 +607,33 @@ static void drawScene(void) {
 	for (u32 i = 0; i < chunkCount; i++) {
 		Chunk* c = &chunks[i];
 		if (!c->seen) continue;
-		if (C3D_GetCmdBufUsage() > CMDBUF_LIMIT) {
+		if (commandsUsed() > CMDBUF_LIMIT) {
 			cut = true;
 			break;
 		}
-		const Cell* list = coarse ? c->groups : c->cells;
+		const Cell* list = c->cells;
 		drawRun.chunk = c;
 		drawRun.bound = false;
 		lampsForSquare((int)i);
 		// Neighbouring units touch, so a visible run is one draw, unless something left out in between breaks it.
-		for (int u = 0; u < units; u++) {
+		for (int u = 0; u < 16; u++) {
 			if (!(c->seen >> u & 1)) continue;
-			if (!c->gone[u]) {
+			if (!c->gone[u] && !c->out[u]) {
 				drawRunAdd(list[u].start, list[u].count[stream]);
 				continue;
 			}
 			const uint16_t* ends = mesh.parts[i][u];
 			for (int p = 0; p < (stream ? MESH_CELL_PARTS / 2 : MESH_CELL_PARTS); p++) {
 				u32 from = p ? ends[p - 1] : 0;
-				if (!(c->gone[u] >> (p & 15) & 1)) drawRunAdd(list[u].start + from * 3, (ends[p] - from) * 3);
+				u32 start = list[u].start + from * 3, count = (ends[p] - from) * 3;
+				if (c->gone[u] >> (p & 15) & 1) continue;
+				if ((c->out[u] >> p & 1) && (count > TOO_FEW_TO_SKIP || !drawRun.count || drawRun.start + drawRun.count != start)) continue;
+				drawRunAdd(start, count);
 			}
 		}
 		drawRunEnd();
 	}
+	trisOfMap = trisSubmitted; // before anyone on it is drawn
 	lampsNone();
 	drawBottom();
 	drawWater();
@@ -528,7 +641,7 @@ static void drawScene(void) {
 	for (int i = 0; i < dynamicCount; i++) {
 		const DynamicObject* d = &dynamicObjects[i];
 		if (d->vertexCount == 0 || d->moving || roofHides(d->level, d->x, d->y)) continue;
-		if (C3D_GetCmdBufUsage() > CMDBUF_LIMIT) {
+		if (commandsUsed() > CMDBUF_LIMIT) {
 			cut = true;
 			break;
 		}
@@ -547,7 +660,8 @@ static void drawScene(void) {
 	worldLightEnd();
 	drawTextOverlay();
 	drawGameCursor();
-	float used = C3D_GetCmdBufUsage();
+	float used = commandsUsed();
+	commandsLast = used;
 	if (used > cmdPeak) cmdPeak = used;
 	if (drawCalls > drawCallsPeak) drawCallsPeak = drawCalls;
 	if (cut || used > CMDBUF_LIMIT) cmdFramesCut++;
@@ -559,32 +673,51 @@ typedef struct {
 	int scene, radius, mode, frame;
 	u64 phaseStart;
 	double frameMs, frameMax, gpuMs, cpuMs, tris;
+	double gpuAll[2], trisAll[2]; // averages of all places added up, for before and after
 	int samples;
 } Bench;
 static Bench bench;
 #define BENCH_WARMUP 30
 #define BENCH_MS 5000.0
 
+// Goes to the SD card, and to the computer that sent the app if there is one.
+static void benchLine(const char* form, ...) {
+	char line[600];
+	va_list args;
+	va_start(args, form);
+	vsnprintf(line, sizeof(line), form, args);
+	va_end(args);
+	if (bench.out) {
+		fputs(line, bench.out);
+		fflush(bench.out);
+	}
+#ifdef RS3DS_BENCH
+	printf("%s", line);
+	fflush(stdout);
+#endif
+}
+
 static void benchStart(void) {
 	mkdir("sdmc:/3ds", 0777);
 	mkdir("sdmc:/3ds/rs3ds", 0777);
-	bench.out = fopen("sdmc:/3ds/rs3ds/bench5.csv", "w");
+	bench.out = fopen("sdmc:/3ds/rs3ds/bench6.csv", "w");
 	if (!bench.out) {
-		snprintf(statusLine, sizeof(statusLine), "cannot write bench5.csv");
+		snprintf(statusLine, sizeof(statusLine), "cannot write bench6.csv");
 		return;
 	}
 	bool isNew = false;
 	APT_CheckNew3DS(&isNew);
-	fprintf(bench.out, "# new3ds=%d linear_free_mb=%lu\n", isNew, (unsigned long)(linearSpaceFree() >> 20));
-	fprintf(bench.out, "scene,radius,mode,frames,avg_frame_ms,worst_frame_ms,avg_gpu_ms,avg_cpu_ms,avg_tris\n");
-	fflush(bench.out);
+	for (int i = 0; i < MODE_COUNT; i++) bench.gpuAll[i] = bench.trisAll[i] = 0;
+	benchLine("# new3ds=%d linear_free_mb=%lu\n", isNew, (unsigned long)(linearSpaceFree() >> 20));
+	benchLine("scene,radius,mode,frames,avg_frame_ms,worst_frame_ms,avg_gpu_ms,avg_cpu_ms,avg_tris\n");
 	bench.running = true;
 	bench.scene = bench.radius = bench.mode = bench.frame = 0;
 	bench.samples = 0;
 	loadScene(0);
-	fprintf(bench.out, "# %s\n", loadReport);
+	benchLine("# %s\n", loadReport);
 	radiusIndex = 0;
 	modeIndex = 0;
+	wholeCells = true;
 	pitch = 0.6f;
 	zoom = 13.0f;
 }
@@ -607,9 +740,10 @@ static void benchFrame(double frameMs) {
 	if (osGetTime() - bench.phaseStart < (u64)BENCH_MS) return;
 
 	double n = bench.samples;
-	fprintf(bench.out, "%s,%d,%s,%d,%.2f,%.2f,%.2f,%.2f,%.0f\n", SCENE_NAMES[bench.scene], RADII[bench.radius],
+	benchLine("%s,%d,%s,%d,%.2f,%.2f,%.2f,%.2f,%.0f\n", SCENE_NAMES[bench.scene], RADII[bench.radius],
 		MODE_NAMES[bench.mode], bench.samples, bench.frameMs / n, bench.frameMax, bench.gpuMs / n, bench.cpuMs / n, bench.tris / n);
-	fflush(bench.out);
+	bench.gpuAll[bench.mode] += bench.gpuMs / n;
+	bench.trisAll[bench.mode] += bench.tris / n;
 
 	bench.frame = 0;
 	if (++bench.mode == MODE_COUNT) {
@@ -620,21 +754,25 @@ static void benchFrame(double frameMs) {
 				fclose(bench.out);
 				bench.out = NULL;
 				bench.running = false;
-				snprintf(statusLine, sizeof(statusLine), "Benchmark finished. bench5.csv saved.");
+				wholeCells = false;
+				snprintf(statusLine, sizeof(statusLine), "Done. GPU %.1f ms, was %.1f. Saved bench6.csv", bench.gpuAll[1] / (SCENE_COUNT * RADIUS_COUNT), bench.gpuAll[0] / (SCENE_COUNT * RADIUS_COUNT));
+				panelDirty = true;
+				benchLine("# %s\n", statusLine);
 				return;
 			}
 			if (!loadScene(bench.scene)) {
-				fprintf(bench.out, "# load failed: %s\n", statusLine);
+				benchLine("# load failed: %s\n", statusLine);
 				fclose(bench.out);
 				bench.out = NULL;
 				bench.running = false;
 				return;
 			}
-			fprintf(bench.out, "# %s\n", loadReport);
+			benchLine("# %s\n", loadReport);
 		}
 	}
 	radiusIndex = bench.radius;
-	modeIndex = bench.mode;
+	wholeCells = bench.mode == 0;
+	panelDirty = true;
 }
 
 #include "panel.inc"
@@ -645,21 +783,51 @@ static void benchFrame(double frameMs) {
 #define FB_BYTES (240 * 400 * 3)
 #define AUTOTEST_DIR "sdmc:/3ds/rs3ds/"
 
+// Keeps to the most frames a second that the player chose. The screens show 60, so it counts their refreshes: a frame is due
+// every 60 / limit of them, and what is left of a refresh is carried on to the next. Beginning a frame waits for one refresh
+// more, so this stops one short. It comes right before that, so that the time a frame takes to prepare counts as well.
+static void limitFrames(void) {
+	static s64 due = 0; // in parts of a refresh, of which there are as many as the limit
+	static int dueFor = 0;
+	const int limit = prefs[PREF_FPS];
+	if (limit < FPS_LEAST || limit >= FPS_MOST || bench.running) {
+		dueFor = 0;
+		return;
+	}
+	s64 now = (s64)C3D_FrameCounter(0) * limit;
+	if (dueFor != limit) due = now;
+	dueFor = limit;
+	due += FPS_MOST;
+	if (due <= now) due = now + limit; // too late for it: go on from here, without hurrying to catch up
+	while (((s64)C3D_FrameCounter(0) + 1) * limit < due) gspWaitForVBlank();
+}
+
 static void renderGame(bool sceneReady) {
 	C3D_RenderTarget* target = gameOnBottom ? targetBottom : targetTop;
 	texturesStep();
+	if (sceneReady && !wholeCells) {
+		chooseScene();
+		poseAhead();
+	}
+	limitFrames();
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	gpuResting = true;
+	if (settleStuck) mapSettle(true);
+	changesStep();
+	gpuResting = false;
 	shadowsStep();
 	applyPoolResets(); // beginning a frame waits for the GPU, so nothing is reading these now
 	if (sceneReady) airUpdate(targetX + mapShiftX, mapShiftY - targetZ);
 	C3D_RenderTargetClear(target, C3D_CLEAR_ALL, sceneReady ? skyColour() : CLEAR_COLOR, 0);
 	C3D_FrameDrawOn(target);
+	if (sceneReady && wholeCells) chooseScene();
 	if (sceneReady) drawScene();
-	C3D_FrameEnd(0);
+	C3D_FrameEnd(0); // which also sends all of the memory for the GPU on its way, so nothing drawn above has to
 }
 
 // Returns once the GPU has finished, so memory it reads can safely change.
 static void waitForGpu(void) {
+	if (gpuResting) return;
 	C3D_FrameBegin(0);
 	C3D_FrameEnd(0);
 }
@@ -716,10 +884,11 @@ static void runAutotest(void) {
 		fclose(out);
 		return;
 	}
-	fprintf(out, "scene,yaw_deg,pitch,zoom,tris_culled,tris_all,diff_pixels\n");
+	fprintf(out, "scene,yaw_deg,pitch,zoom,tris_culled,tris_whole_cells,tris_all,draws,draws_whole_cells,diff_pixels\n");
 	long cameras = 0, badCameras = 0, worst = 0;
 	radiusIndex = 1;
 	modeIndex = 0;
+	ripplesHeld = true; // or the water and the lamps differ by when each picture was made
 	for (int s = 0; s < SCENE_COUNT; s++) {
 		if (!loadScene(s)) {
 			fprintf(out, "FAILED load %s: %s\n", SCENE_NAMES[s], statusLine);
@@ -728,13 +897,18 @@ static void runAutotest(void) {
 		}
 		fprintf(out, "# %s\n", loadReport);
 		for (int p = 0; p < 3; p++) for (int z = 0; z < 3; z++) for (int y = 0; y < 8; y++) {
+			if (p + z + y == 0 && !renderFrames(300)) goto end; // until the shadows are there
 			pitch = PITCHES[p];
 			zoom = ZOOMS[z];
 			yaw = y * (float)M_PI / 4.0f;
 			noViewTest = false;
 			if (!renderFrames(4)) goto end;
-			u32 trisCulled = trisSubmitted;
+			u32 trisCulled = trisSubmitted, draws = drawCalls;
 			captureTop(culled);
+			wholeCells = true;
+			if (!renderFrames(1)) goto end;
+			u32 trisWhole = trisSubmitted, drawsWhole = drawCalls;
+			wholeCells = false;
 			noViewTest = true;
 			if (!renderFrames(4)) goto end;
 			u32 trisAll = trisSubmitted;
@@ -742,7 +916,7 @@ static void runAutotest(void) {
 			noViewTest = false;
 			long diff = 0;
 			for (int i = 0; i < gameBytes(); i += 3) if (memcmp(culled + i, full + i, 3) != 0) diff++;
-			fprintf(out, "%s,%d,%.2f,%.0f,%lu,%lu,%ld\n", SCENE_NAMES[s], y * 45, pitch, zoom, (unsigned long)trisCulled, (unsigned long)trisAll, diff);
+			fprintf(out, "%s,%d,%.2f,%.0f,%lu,%lu,%lu,%lu,%lu,%ld\n", SCENE_NAMES[s], y * 45, pitch, zoom, (unsigned long)trisCulled, (unsigned long)trisWhole, (unsigned long)trisAll, (unsigned long)draws, (unsigned long)drawsWhole, diff);
 			fflush(out);
 			cameras++;
 			if (diff) badCameras++;
@@ -758,20 +932,24 @@ static void runAutotest(void) {
 			}
 		}
 	}
-	fprintf(out, "DONE cameras=%ld bad_cameras=%ld worst_diff_pixels=%ld\n", cameras, badCameras, worst);
+	fprintf(out, "DONE cameras=%ld bad_cameras=%ld worst_diff_pixels=%ld cmd_peak=%.3f frames_cut=%ld\n", cameras, badCameras, worst, cmdPeak, cmdFramesCut);
 end:
 	fclose(out);
 	free(culled);
 	free(full);
 }
 
+#include "binds.inc"
 #include "input.inc"
+#include "pluginitems.inc"
 #include "bag.inc"
+#include "pluginbag.inc"
 #include "worn.inc"
 #include "stats.inc"
 #include "quests.inc"
 #include "social.inc"
 #include "tabs.inc"
+#include "paneltip.inc"
 #include "summon.inc"
 #include "menu.inc"
 #include "quit.inc"
@@ -797,6 +975,7 @@ static bool textureHasHoles(int id);
 #include "textures.inc"
 #include "shadows.inc"
 #include "online.inc"
+#include "watch.inc"
 
 // One frame of everything except input.
 #ifdef RS3DS_SLOW_PANEL
@@ -835,13 +1014,25 @@ static void soakTick(bool* sceneReady) {
 
 static bool updateLogFrame(void);
 
+// In feedback.inc.
+static bool feedbackOpened;
+static void feedbackTick(void);
+
 static void frameTick(double frameMs, bool* sceneReady) {
 	static int hudTick = 0;
 	if (online) updateOnline(frameMs, sceneReady);
+	feedbackTick();
 	updateTip();
 	bool welcome = updateLogFrame(); // it has both screens
-	if (welcome || (quitOpen && gameOnBottom)) gspWaitForVBlank();
-	else renderGame(*sceneReady);
+	if (welcome || (quitOpen && gameOnBottom)) {
+		changesStep();
+		gspWaitForVBlank();
+	}
+	else {
+		if (watchRebuild && *sceneReady) *sceneReady = watchRepair();
+		renderGame(*sceneReady);
+		watchTick(*sceneReady);
+	}
 	hudFrameMs = frameMs;
 	// Dragging and rotating ask for a redraw on every frame. Swapping this screen that often, on top of what
 	// the GPU is doing for the other one, is a suspect for the glitching seen on real hardware.
@@ -856,6 +1047,7 @@ static void frameTick(double frameMs, bool* sceneReady) {
 	cursorFollow();
 }
 
+#include "version.h"
 #include "login.inc"
 #include "updatelog.inc"
 #include "guide.inc"
@@ -869,26 +1061,42 @@ static void frameTick(double frameMs, bool* sceneReady) {
 #include "clan.inc"
 #include "report.inc"
 #include "controls.inc"
+#include "plugins.inc"
+#include "feedback.inc"
 #include "market.inc"
 #include "settings.inc"
 #include "pages.inc"
 #include "screens.inc"
 #include "overlays.inc"
 #include "orbs.inc"
+#include "statusbar.inc"
+#include "plugingame.inc"
+#include "pluginground.inc"
+#include "pluginnames.inc"
 #include "online_test.inc"
 #include "lowmem.inc"
 #include "loading.inc"
 #include "getfiles.inc"
+#include "update.inc"
+#include "prices.inc"
 
-int main(void) {
+int main(int argc, char** argv) {
 	clockBegin();
+	logBegin();
 #ifndef RS3DS_NO_L2
 	osSetSpeedupEnable(true);
 #endif
 	gfxInitDefault();
+#ifdef RS3DS_BENCH
+	if (socBegin()) link3dsStdio();
+	printf("# benchmark begins, %lu KB of memory\n", (unsigned long)(memoryGiven >> 10));
+	fflush(stdout);
+#endif
 	if (memoryShort) { // nothing else would fit
+		logLine("too little memory: %lu KB", (unsigned long)(memoryGiven >> 10));
 		lowMemoryPage();
 		gfxExit();
+		logEnd("too little memory");
 		return 0;
 	}
 	irrstInit();
@@ -902,6 +1110,16 @@ int main(void) {
 	lampsInit();
 
 	prefsLoad();
+	bindsLoad();
+	if (updatePage(argc, argv)) {
+		irrstExit();
+		C3D_Fini();
+		gfxExit();
+		logEnd("during the update check");
+		updateStart();
+		return 0;
+	}
+	pricesLoad();
 	world_step_hook = loadingOpened;
 	int opened = world_open(&world, "sdmc:/3ds/rs3ds/cache", "sdmc:/3ds/rs3ds/xteas.json", brightnessPower(prefs[PREF_BRIGHTNESS]));
 	bool left = false;
@@ -913,6 +1131,7 @@ int main(void) {
 	if (left) {
 		C3D_Fini();
 		gfxExit();
+		logEnd("without the game files");
 		return 0;
 	}
 	bool roomToLoad = mapLoadInit();
@@ -927,6 +1146,10 @@ int main(void) {
 		audioBegin();
 	}
 	if (opened == 0) loadingTo("Making room for the world", NULL, 96);
+#ifdef RS3DS_LESS_HEAP
+	static void* volatile heapTaken;
+	heapTaken = malloc(RS3DS_LESS_HEAP * 1024); // the same for the other heap
+#endif
 #ifdef RS3DS_LESS_MEMORY
 	linearAlloc(RS3DS_LESS_MEMORY * 1024); // to see what happens where there is less of it than in the emulator
 #endif
@@ -947,6 +1170,10 @@ int main(void) {
 	else if (!poolsMade) snprintf(statusLine, sizeof(statusLine), "Not enough GPU memory, %lu KB free", (unsigned long)(linearSpaceFree() >> 10));
 	else if (!roomToLoad) snprintf(statusLine, sizeof(statusLine), "Not enough memory to load maps");
 
+	if (statusLine[0] && (opened != 0 || !poolsMade || !roomToLoad)) logLine("cannot start: %s", statusLine);
+	logLine("room for maps: %lu KB", (unsigned long)(meshPoolSize >> 10));
+	logMemory("at the start");
+
 	bool autotest = false, quitting = false;
 	struct stat trigger;
 	bool worldOk = opened == 0 && poolsMade && roomToLoad;
@@ -963,7 +1190,12 @@ int main(void) {
 		guardsSet();
 		runOnlineTest(&sceneReady);
 	} else if (worldOk && stat(AUTOTEST_DIR "autotest.txt", &trigger) != 0 && stat(AUTOTEST_DIR "offline.txt", &trigger) != 0) {
-#ifdef RS3DS_SOAK
+#if defined(RS3DS_BENCH)
+		titleFree();
+		sceneReady = loadScene(0); // measures by itself, without a login
+		if (sceneReady) benchStart();
+		else benchLine("# cannot begin: %s\n", statusLine);
+#elif defined(RS3DS_SOAK)
 		sceneReady = loadScene(0); // no server and no login: it only looks at the world
 #else
 		readServerFile();
@@ -993,6 +1225,7 @@ int main(void) {
 		padSettle(&pad);
 		bool asking;
 		if (quitInput(down, touch, &asking)) break;
+		inputFrameMs = frameMs;
 		if (!bench.running && !asking) handleInput(down, held, touch, pad);
 		idleTick(held != 0 || down != 0 || pad.dx || pad.dy);
 
@@ -1006,8 +1239,8 @@ int main(void) {
 			if (held & KEY_B && zoom < 30.0f) zoom += 0.2f;
 			if (down & KEY_DUP && radiusIndex < RADIUS_COUNT - 1) radiusIndex++;
 			if (down & KEY_DDOWN && radiusIndex > 0) radiusIndex--;
-			if (down & KEY_DRIGHT && modeIndex < MODE_COUNT - 1) modeIndex++;
-			if (down & KEY_DLEFT && modeIndex > 0) modeIndex--;
+			if (down & KEY_DRIGHT) modeIndex = 1; // without the ground decor
+			if (down & KEY_DLEFT) modeIndex = 0;
 			if (down & KEY_A) sceneReady = loadScene((sceneIndex + 1) % SCENE_COUNT);
 			if (down & KEY_Y) benchStart();
 		}
@@ -1042,7 +1275,7 @@ int main(void) {
 	mapForget();
 	audioStop();
 	loaderStop();
-	shutDownNetwork();
+	if (feedbackStop()) shutDownNetwork();
 	waitForGpu(); // nothing may still be running when the launcher takes the GPU back
 	C3D_Fini();
 	if (meshPool) linearFree(meshPool);
@@ -1051,5 +1284,6 @@ int main(void) {
 	if (movingPool) linearFree(movingPool);
 	irrstExit();
 	gfxExit();
+	logEnd("by the player");
 	return 0;
 }

@@ -11,12 +11,18 @@ static double brightnessPower(int brightness) {
 	return 1.0 - brightness * 0.1;
 }
 
+static int prefMost(int which) {
+	return which == PREF_FPS ? FPS_MOST : which == PREF_CURSOR ? 100 : 7;
+}
+
 static void prefsLoad(void) {
 	FILE* f = fopen(PREFS_FILE, "r");
 	int which, value;
-	while (f && fscanf(f, "%d %d", &which, &value) == 2) if (which > 0 && which < PREF_COUNT && value >= 0 && value < 8) prefs[which] = value;
+	while (f && fscanf(f, "%d %d", &which, &value) == 2) if (which > 0 && which < PREF_COUNT && value >= 0 && value <= prefMost(which)) prefs[which] = value;
 	if (f) fclose(f);
 	if (prefs[PREF_BRIGHTNESS] < 1 || prefs[PREF_BRIGHTNESS] > 4) prefs[PREF_BRIGHTNESS] = 3;
+	if (prefs[PREF_FPS] && prefs[PREF_FPS] < FPS_LEAST) prefs[PREF_FPS] = 0;
+	if (prefs[PREF_CURSOR] < CURSOR_LEAST) prefs[PREF_CURSOR] = 0;
 	prefs[PREF_NO_ROOFS_GONE] = 0; // the original does not keep this one
 	brightnessShown = prefs[PREF_BRIGHTNESS];
 	modeIndex = !prefs[PREF_DECOR];

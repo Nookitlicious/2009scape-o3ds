@@ -2,12 +2,14 @@
 // so each letter goes out as small rectangles, one per run of pixels. Nothing is built when there is no text.
 
 #define OVERLAY_VERTS 12000
+#define BAR_VERTS 1200        // kept for the status bar, and more than it ever takes
 #define OVERLAY_ROWS 4        // the most message rows shown at once
 #define OVERLAY_SHOW_MS 5000
 #define OVERHEAD_SHOW_MS 3000 // 150 of the client's 20 ms ticks
 #define OVERHEAD_LIMIT 12
 #define OVERHEAD_LINES 3
 #define OVERLAY_MAX_WIDTH 300
+#define OVERLAY_TEXT_WIDTH 272 // leaves room for the Swap button beside it
 #define HIT_SHOW_MS 1400  // 70 ticks of the client
 #define BAR_SHOW_MS 6000  // 300 ticks
 #define HIT_KINDS 8
@@ -117,7 +119,7 @@ static void addOverlayText(const char* text, u8 r, u8 g, u8 b, u32 until) {
 		if (*at == ' ') lastSpace = length;
 		width += smallFont.advance[(u8)*at];
 		length++;
-		if (width <= OVERLAY_MAX_WIDTH) continue;
+		if (width <= OVERLAY_TEXT_WIDTH) continue;
 		int take = lastSpace > 0 ? lastSpace : length - 1;
 		snprintf(row, sizeof(row), "%.*s", take, start);
 		addOverlayRow(row, r, g, b, until);
@@ -173,6 +175,9 @@ static void clipNone(void) {
 }
 
 static u8 overlaySolid = 255;
+
+static void putGroundNames(int width); // in pluginground.inc
+static void putPlayerNames(int width); // in pluginnames.inc
 
 static void putBlock(int x, int y, int length, int height, u8 r, u8 g, u8 b, int width) {
 	int bottom = y + height, right = x + length;
@@ -403,7 +408,9 @@ static u32 speechColour(int colour, int t, int tick) {
 }
 
 // Where speech is already, so that what comes later goes above it. The first to be placed stay where they are.
-static struct { int x, half, bottom, height; } speechAt[OVERHEAD_LIMIT];
+#define NAMES_MOST 8 // of players, by the plugin, which speech keeps clear of as well
+#define SPEECH_PLACES (OVERHEAD_LIMIT + NAMES_MOST)
+static struct { int x, half, bottom, height; } speechAt[SPEECH_PLACES];
 static int speechCount, speechMoved; // moved is for the self-test
 
 static int placeSpeech(int x, int half, int bottom, int height) {
@@ -419,7 +426,7 @@ static int placeSpeech(int x, int half, int bottom, int height) {
 		}
 	}
 	if (bottom != from) speechMoved++;
-	if (speechCount < OVERHEAD_LIMIT) {
+	if (speechCount < SPEECH_PLACES) {
 		speechAt[speechCount].x = x;
 		speechAt[speechCount].half = half;
 		speechAt[speechCount].height = height;
@@ -502,6 +509,22 @@ static void putHints(int width);
 #define SPLIT_ROWS 5
 #define SPLIT_VERTS 7000 // the most they may take, so that there is room for everything else
 
+// The button that swaps the screens, small and see-through in a bottom corner of the game: the right one, or the left one
+// for Leftpaw. What is written at the foot of the game keeps clear of it.
+#define GAME_SWAP_W 30
+#define GAME_SWAP_H 22
+#define GAME_SWAP_AROUND 5 // a press this near still counts
+#define GAME_SWAP_ROOM (GAME_SWAP_W + 6)
+static struct { bool shown; int x, y; } swapSpot;
+
+static bool swapWanted(void) {
+	return !prefs[PREF_NO_SWAP];
+}
+
+static int footLeft(void) {
+	return swapWanted() && prefs[PREF_LEFTPAW] ? 4 + GAME_SWAP_ROOM : 4;
+}
+
 // Messages between friends stay on the screen when they are set apart, up to five lines with the newest at the bottom.
 static struct { char text[NET_CHAT_TEXT + 32]; } splitRows[SPLIT_ROWS]; // newest first
 static int splitCount;
@@ -509,7 +532,7 @@ static int splitCount;
 static void updateSplit(int width) {
 	static long chatSeen = -1, filterSeen = -1;
 	static int widthSeen, onSeen;
-	int on = chatSplit(), room = width - 10;
+	int on = chatSplit() + (swapWanted() ? 2 : 0), room = width - 10 - (swapWanted() ? GAME_SWAP_ROOM : 0);
 	if (chatSeen == net.chatVersion && filterSeen == net.filterVersion && widthSeen == width && onSeen == on) return;
 	chatSeen = net.chatVersion;
 	filterSeen = net.filterVersion;
@@ -517,7 +540,7 @@ static void updateSplit(int width) {
 	onSeen = on;
 	splitCount = 0;
 	long first = net.chatVersion > NET_CHAT_LINES ? net.chatVersion - NET_CHAT_LINES : 0;
-	for (long i = net.chatVersion - 1; on && i >= first && splitCount < SPLIT_ROWS; i--) {
+	for (long i = net.chatVersion - 1; (on & 1) && i >= first && splitCount < SPLIT_ROWS; i--) {
 		const NetChat* line = &net.chat[i % NET_CHAT_LINES];
 		char plain[NET_CHAT_TEXT], text[NET_CHAT_TEXT + 32], parts[3][NET_CHAT_TEXT + 32];
 		u8 r, g, b;
@@ -547,10 +570,10 @@ static void putSplit(int bottom, int width) {
 	for (int i = 0; i < splitCount; i++) {
 		int before = overlayVerts, top = bottom - (i + 1) * rowHeight;
 		overlaySolid = 130;
-		putBlock(2, top, font_width(&smallFont, splitRows[i].text) + 4, rowHeight, 1, 1, 1, width);
+		putBlock(footLeft() - 2, top, font_width(&smallFont, splitRows[i].text) + 4, rowHeight, 1, 1, 1, width);
 		overlaySolid = 255;
 		overlayMost = room;
-		putGlyphs(&smallFont, splitRows[i].text, 4, top, 0, 255, 255, width);
+		putGlyphs(&smallFont, splitRows[i].text, footLeft(), top, 0, 255, 255, width);
 		overlayMost = OVERLAY_VERTS;
 		if (overlayVerts + 6 > room) { // it did not fit, and half a line is worse than none
 			overlayVerts = before;
@@ -657,6 +680,19 @@ static int putDialogHint(int bottom, int width) {
 	return high + HINT_TAB_H + 3;
 }
 
+// ---- swapping the screens from the game ----
+
+static bool swapAt(int x, int y) {
+	return swapSpot.shown && x >= swapSpot.x - GAME_SWAP_AROUND && x < swapSpot.x + GAME_SWAP_W + GAME_SWAP_AROUND && y >= swapSpot.y - GAME_SWAP_AROUND && y < swapSpot.y + GAME_SWAP_H + GAME_SWAP_AROUND;
+}
+
+static bool swapPress(int x, int y) {
+	if (!swapAt(x, y)) return false;
+	swapScreens();
+	swapSpot.shown = false; // until it is drawn on the other screen
+	return true;
+}
+
 // ---- the rules a new player has to agree to ----
 
 // After Tutorial Island the server opens its rules and holds the player there until "::confirmrules" and a number are
@@ -745,6 +781,12 @@ static void updateTip(void) {
 		e->nameAt = e->levelAt = 0;
 		e->nameRgb = 0xFFFFFF;
 		tip.more = 0;
+	} else if (swapAt((int)cursorX, (int)cursorY)) {
+		MenuEntry* e = &tip.entry;
+		snprintf(e->label, sizeof(e->label), "Swap screens");
+		e->nameAt = e->levelAt = 0;
+		e->nameRgb = 0xFFFFFF;
+		tip.more = 0;
 	} else if (hint) {
 		MenuEntry* e = &tip.entry;
 		snprintf(e->label, sizeof(e->label), "%s hint", prefs[PREF_HINT_FOLDED] ? "Show" : "Hide");
@@ -777,7 +819,7 @@ static void updateTip(void) {
 
 static void putTip(int width) {
 	const MenuEntry* e = &tip.entry;
-	int before = overlayVerts, x = 4, length = (int)strlen(e->label), level = e->levelAt ? e->levelAt : length;
+	int before = overlayVerts, x = 4, y = 3 + barRoom(), length = (int)strlen(e->label), level = e->levelAt ? e->levelAt : length;
 	tipVerts = 0;
 	if (!tip.shown || !length) return;
 	const struct { int from, to; u32 rgb; } parts[3] = {{0, e->nameAt, 0xFFFFFF}, {e->nameAt, level, e->nameRgb}, {level, length, e->levelRgb}};
@@ -785,12 +827,12 @@ static void putTip(int width) {
 	for (int i = 0; i < 3; i++) {
 		if (parts[i].to <= parts[i].from) continue;
 		snprintf(text, sizeof(text), "%.*s", parts[i].to - parts[i].from, e->label + parts[i].from);
-		putText(&overheadFont, text, x, 3, (u8)(parts[i].rgb >> 16), (u8)(parts[i].rgb >> 8), (u8)parts[i].rgb, width);
+		putText(&overheadFont, text, x, y, (u8)(parts[i].rgb >> 16), (u8)(parts[i].rgb >> 8), (u8)parts[i].rgb, width);
 		x += font_width(&overheadFont, text);
 	}
 	if (tip.more > 0) {
 		snprintf(text, sizeof(text), " / %d more options", tip.more);
-		putText(&overheadFont, text, x, 3, 255, 255, 255, width);
+		putText(&overheadFont, text, x, y, 255, 255, 255, width);
 	}
 	tipVerts = overlayVerts - before;
 }
@@ -809,6 +851,10 @@ static void drawTextOverlay(void) {
 	overlayMost -= menuRoom;
 	if (dialogIsHint()) overlayMost -= overlayHintVerts ? overlayHintVerts + 300 : OVERLAY_VERTS / 2;
 	if (tip.shown) overlayMost -= tipVerts + 600;
+	if (barRoom()) overlayMost -= BAR_VERTS;
+	speechCount = 0;
+	putPlayerNames(width); // these two behind all else
+	putGroundNames(width);
 	for (int i = 0; i < net.npcCount; i++) {
 		const NpcDef* d = npcHere(net.npcs[i].type) ? npcShown(net.npcs[i].type) : NULL;
 		if (d) putHeadIcons(&net.npcs[i], d, -1, d->headIcon, width);
@@ -819,7 +865,6 @@ static void drawTextOverlay(void) {
 	for (int i = 0; i < net.npcCount; i++) putHits(&net.npcs[i], npcHere(net.npcs[i].type) ? npcShown(net.npcs[i].type) : NULL, now, width);
 	for (int i = 0; i < net.playerCount; i++) putHits(&net.players[i], NULL, now, width);
 	putHits(&net.self, NULL, now, width);
-	speechCount = 0;
 	shown = putOverhead(&net.self, now, width, shown);
 	for (int i = 0; i < net.playerCount; i++) shown = putOverhead(&net.players[i], now, width, shown);
 	for (int i = 0; i < net.npcCount; i++) shown = putOverhead(&net.npcs[i], now, width, shown);
@@ -832,6 +877,7 @@ static void drawTextOverlay(void) {
 	cycleAt += (u32)cycles * 20;
 	putOverlays(width, cycles, pictureAt);
 	overlayMost = OVERLAY_VERTS - menuRoom;
+	putStatusBar(width);
 	putTip(width);
 	putOrbs(width);
 	int rowsEnd = overlaysFloor() - 4, before = overlayVerts;
@@ -842,15 +888,17 @@ static void drawTextOverlay(void) {
 		char text[48];
 		snprintf(text, sizeof(text), "System update in: %d:%02d", restart / 60, restart % 60);
 		rowsEnd -= rowHeight;
-		putText(&smallFont, text, 4, rowsEnd, 255, 255, 0, width);
+		putText(&smallFont, text, footLeft(), rowsEnd, 255, 255, 0, width);
 	}
 	for (int i = 0; i < overlayRowCount; i++) {
 		const OverlayRow* row = &overlayRows[i];
-		putText(&smallFont, row->text, 4, rowsEnd - (overlayRowCount - i) * rowHeight, row->r, row->g, row->b, width);
+		putText(&smallFont, row->text, footLeft(), rowsEnd - (overlayRowCount - i) * rowHeight, row->r, row->g, row->b, width);
 	}
 	updateSplit(width);
 	putSplit(rowsEnd - overlayRowCount * rowHeight - 2, width);
+	putSwapButton(width);
 	putRulesButton(width);
+	putPlugins(width);
 	overlayMost = OVERLAY_VERTS;
 	menuVerts = 0;
 	if (menuOverGame()) { // in front of everything else
@@ -861,7 +909,6 @@ static void drawTextOverlay(void) {
 	}
 	if (overlayVerts == 0) return;
 	overlayFrame ^= 1;
-	GSPGPU_FlushDataCache(overlayOut, (u32)overlayVerts * VERT_SIZE);
 	C3D_Mtx ortho;
 	Mtx_OrthoTilt(&ortho, 0.0f, (float)width, 240.0f, 0.0f, -1.0f, 1.0f, true);
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uLoc_mvp, &ortho);

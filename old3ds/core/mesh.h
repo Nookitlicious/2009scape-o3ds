@@ -32,19 +32,24 @@ typedef struct {
 } MeshPiece;
 #define MESH_PIECES 8 // textures beyond these are drawn in their average colour
 
+// What one part of a cell takes up: x, y and z, in steps from the middle of its chunk. It may be a little larger than the
+// part, and never smaller.
+typedef struct {
+	int8_t low[3], high[3];
+} MeshBox;
+
+typedef struct {
+	uint32_t used[16];             // for each cell, which of its parts have anything in them
+	int16_t middle[3], shift[3];   // a step is 1 << shift game units
+	MeshBox boxes[];               // of those parts, in order
+} MeshBoxes;
+
 typedef struct {
 	uint32_t start, count;
 	uint32_t mainCount; // the part before the ground decor, which comes last in every cell
 	int16_t minX, maxX, minY, maxY, minZ, maxZ; // true bounds in game units
 	uint8_t used;
 } MeshCell;
-
-// In steps of MESH_BOX_STEP game units from the corner of the chunk. Those at the very end of what fits have no end. Empty
-// when low is above high.
-#define MESH_BOX_STEP 32
-typedef struct {
-	int8_t low[3], high[3];
-} MeshBox;
 
 typedef struct {
 	uint32_t sector, vertexCount, indexCount, runCount, groundCount, washCount;
@@ -54,7 +59,8 @@ typedef struct {
 	uint16_t* ground;  // the lowest ground once more, which is what shadows fall on
 	uint16_t* wash;    // all that is under water once more, right after ground. Its corners have the colour of the water and how much of it
 	MeshCell cells[16]; // 2x2-tile cells in Morton order
-	MeshBox boxes[16][SCENE_LEVELS]; // what each floor of each cell takes up, for leaving out those that are not in view
+	MeshBoxes* boxes;
+	uint16_t groundEnds[16], washEnds[16]; // where each cell ends in those two
 } MeshChunk;
 
 // Where one placed object lives in the index data, so it can be hidden later. One with textures is in several places.
@@ -78,7 +84,7 @@ typedef struct {
 // First the main part and then the ground decor, each by floor and then by tile: x and y odd are 2 and 1. With the ground
 // decor of the floors above the lowest comes their furniture, which nobody misses from below.
 #define MESH_CELL_PARTS (2 * SCENE_LEVELS * 4)
-typedef uint16_t MeshParts[16][MESH_CELL_PARTS];
+typedef uint16_t MeshParts[16][MESH_CELL_PARTS]; // a part's number fits a bit of 32
 
 typedef struct {
 	MeshChunk chunks[MESH_MAX_CHUNKS];
@@ -104,15 +110,31 @@ static inline int mesh_furniture(const TerrainScene* t, int level, int x, int y,
 	return (shape == 10 || shape == 11) && t->flags[level][x][y] & 4 && mesh_floor(t, level, x, y) > 0;
 }
 
-// Takes the memory that every build needs, and keeps it. Blocks this large may not be found again later, when what is free
-// lies in many places. Without this, the first build does it.
-int mesh_reserve(void);
-
+// Takes the memory mesh_build works in, which it otherwise does itself the first time. Returns 0, or -2 if there is not enough.
+int mesh_work_init(void);
+// The same memory for something else, until the next mesh_build. NULL if there is not enough.
+void* mesh_work_lend(size_t size);
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize);
 
-// Keeps only the chunks touching a square of tiles and packs them together at pool, which must not be after the
-// mesh's present place. Placed objects are forgotten, since they no longer match.
-void mesh_trim(Mesh* mesh, uint8_t* pool, int minX, int minY, int maxX, int maxY);
+// Called by the thread that builds a mesh when its pool is full. It returns 1 once there is more, for which it may have
+// called mesh_move_down, or 0 if there is no more to be had. Without one, the build fails.
+extern int (*mesh_room_hook)(Mesh* mesh);
+
+// Moves a mesh whose last chunk is still being made to an earlier place. poolSize grows by as much.
+void mesh_move_down(Mesh* mesh, uint8_t* pool);
+
+// Forgets all but the chunks touching a square of tiles, and the placed objects of the others. The rest stays where it is in
+// the pool, with holes in between, until each chunk is moved.
+void mesh_drop(Mesh* mesh, int minX, int minY, int maxX, int maxY);
+
+// What one chunk takes in the pool.
+size_t mesh_chunk_size(const MeshChunk* chunk);
+
+// How much room that would leave in use.
+size_t mesh_trimmed_size(const Mesh* mesh, int minX, int minY, int maxX, int maxY);
+
+// Moves one chunk to a lower place in the pool, and returns its size.
+size_t mesh_move_chunk(MeshChunk* chunk, uint8_t* to);
 
 // Writes the objects on one tile as a plain triangle list, in pieces counted in vertices. pieces has room for MESH_PIECES.
 // Returns the number of vertices.

@@ -243,6 +243,7 @@ static int getPull(CURL* curl, CURLM* multi, const char* name, u32 skip, const c
 	}
 	curl_multi_remove_handle(multi, curl);
 	if ((path && !getClose()) || getDiskBad) rc = GET_DISK;
+	if (rc != GET_DONE) logLine("game files, %s: %s, curl %d, status %ld, at %lu of %lu", name, rc == GET_STOPPED ? "stopped" : rc == GET_DISK ? "card trouble" : "failed", result, status, (unsigned long)getAt, (unsigned long)getEnd);
 	if (getTest) {
 		FILE* f = fopen(AUTOTEST_DIR "autotest_get.txt", "a");
 		if (f) fprintf(f, "get %s rc=%d curl=%d status=%ld at=%lu of %lu\n", name, rc, result, status, (unsigned long)getAt, (unsigned long)getEnd);
@@ -405,8 +406,17 @@ static const char* const* getRun(bool* whole) {
 	curl_global_cleanup();
 	sslcExit();
 	*whole = rc == GET_DONE;
+	logLine("game files: %s", rc == GET_DONE ? "all there" : rc == GET_WRONG ? "damaged" : "not all there");
 	if (rc == GET_DONE || rc == GET_STOPPED) return NULL;
 	return rc == GET_DISK ? DISK : rc == GET_WRONG ? WRONG : rc == GET_REFUSED || !ever ? NO_SERVER : LOST;
+}
+
+// The network takes a megabyte that the game has other uses for until someone logs in.
+static void getGiveBack(void) {
+	if (!socBuffer) return;
+	socExit();
+	free(socBuffer);
+	socBuffer = NULL;
 }
 
 // Returns false if the player leaves without them.
@@ -437,18 +447,13 @@ static bool getFilesPage(bool none) {
 		hidScanInput();
 		u32 down = hidKeysDown();
 		if ((down & KEY_START) || ((down & KEY_TOUCH) && getPressed(GET_NO_X))) break;
-		if ((down & KEY_A) || ((down & KEY_TOUCH) && getPressed(GET_YES_X)) || (getTest && !pressed)) {
+		if ((down & (KEY_A | KEY_ZR)) || ((down & KEY_TOUCH) && getPressed(GET_YES_X)) || (getTest && !pressed)) {
 			pressed = dirty = true;
 			trouble = getRun(&whole);
 		}
 		gspWaitForVBlank();
 	}
 	aptSetSleepAllowed(true);
-	// It takes a megabyte that the game has other uses for until someone logs in.
-	if (socBuffer) {
-		socExit();
-		free(socBuffer);
-		socBuffer = NULL;
-	}
+	getGiveBack();
 	return whole;
 }

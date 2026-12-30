@@ -611,6 +611,22 @@ static void closeScreen(void) {
 	actionsSent++;
 }
 
+// The Cancel button: closes whatever is in front on the panel, as its own Close button does. An item being moved in the
+// bank is put back first.
+static void closeWindow(void) {
+	if (!mapVisible()) return;
+	if (dialogInFront()) closeDialog();
+	else if (pageIsBank() && bankMoving >= 0) bankMoving = -1;
+	else if (pageActive()) closePage();
+	else if (guideActive() || journalActive()) {
+		net_close_modal(&net);
+		actionsSent++;
+	} else if (screenFront()) closeScreen();
+	else return;
+	listTouchCancel();
+	panelDirty = true;
+}
+
 static void screenPoint(int x, int y, int width, int* sx, int* sy) {
 	int left, top, scale = screenScale(width);
 	screenOrigin(width, &left, &top);

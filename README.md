@@ -14,7 +14,9 @@ An unofficial 2009scape client for the New Nintendo 3DS
 
 2009scape 3DS is a native client for 2009scape, written in C for the New Nintendo 3DS. It connects to the live 2009scape server, so you can play on your existing account or make a new one from the login screen. It does **NOT** connect to official RuneScape or OSRS servers. In theory, it should support any vanilla 530-based server with little modification. The game will **only run on a NEW Nintendo 3DS**.
 
-The game runs on one screen and the menus on the other. Press Select at any time to swap them: play on the top screen with the cursor, or on the bottom screen with the stylus.
+The game runs on one screen and the menus on the other. Press Select, or a Swap button on either screen, at any time to swap them: play on the top screen with the cursor, or on the bottom screen with the stylus.
+
+The app is currently in its beta phase of development. That means updates are frequent, sometimes multiple per day. New bugs may exist with each update, and certain features may changes, be added, or be removed.
 
 <table align="center">
   <tr>
@@ -29,6 +31,8 @@ The game runs on one screen and the menus on the other. Press Select at any time
 
 The menus are rebuilt for the small screens and for touch, but the way you play is the same as on PC. The client maintains 1 click = 1 action parity: each tap or button press does one thing in the game, exactly as one mouse click would. Nothing is automated.
 
+The app doesn't come with the game's files. It downloads them from the 2009scape project's public GitLab page the first time you open it, and the game server sends any newer versions when you log in.
+
 ## Installation
 
 You need a New Nintendo 3DS, New 3DS XL or New 2DS XL with custom firmware. The original 3DS and 2DS do not have enough memory.
@@ -41,6 +45,8 @@ You need a New Nintendo 3DS, New 3DS XL or New 2DS XL with custom firmware. The 
 
 The first start takes longer than usual while the game prepares its textures.
 
+When a newer version is on the Releases page, the app offers to download and install it as it starts. It updates whichever kind you have, the .cia or the .3dsx, and you can skip it. Version 1.0-beta cannot do this yet, so update that one by hand.
+
 To install straight from the console, open FBI, choose Remote Install, then Scan QR Code, and point the camera at this:
 
 <p align="center">
@@ -49,25 +55,77 @@ To install straight from the console, open FBI, choose Remote Install, then Scan
 
 ## Controls
 
+These are the buttons as they start out. You can change them on the Controls page.
+
 | Control | Action |
 | --- | --- |
 | Select | Swap the game and the menus between the screens |
 | Start | Quit, after asking first |
 | Circle Pad | Move the cursor on the top screen |
-| Tap, or A | Do the first available action, such as walk, talk or use |
-| Hold, or Y | Show every available action |
-| Drag, or hold A | Move an item in the inventory |
-| B | Stop using an item or casting a spell |
-| L and R | Zoom out and in |
+| Tap, A or ZR | Click: do the first available action, such as walk, talk or use |
+| Hold, Y or ZL | Right click: show every available action |
+| Drag, or hold A | Click and drag: move an item in the inventory |
+| B | Cancel: stop using an item or casting a spell, or close the open window |
+| L and R | Go to the previous or next tab |
 | D-pad up and down | Zoom in and out, or scroll a page |
 | D-pad left and right | Turn the camera, or turn the pages of a book |
 | C-stick | Turn and tilt the camera |
 
-The stylus controls the bottom screen and the cursor controls the top screen, whichever way round the game and menus are. This list is also in the game, under the Controls button on the Map tab.
+The stylus controls the bottom screen and the cursor controls the top screen, whichever way round the game and menus are.
+
+The Controls button on the Settings tab shows all of this in the game. There you can also:
+
+- choose where Swap and Chat are: Rightpaw (the default) has Swap on the right, and Leftpaw has it on the left
+- hide the Swap button, health or prayer on the game screen
+- choose the button for each action: tap the action, then press the button you want. If another action has that button, the two swap, so each action always has one of its own
+- reset all buttons to their defaults
+
+Left click, right click and turning the camera are each listed twice, so they can have a second button. The Circle Pad, the touch screen and Start always work the same way. So do the D-pad, L and R inside lists of actions, books, long pages and the world map.
+
+## Plugins
+
+The client has its own versions of some of the plugins made for 2009scape on PC. They are all off at first. Press Plugins on the Settings tab to see them: the button on the right turns one on or off, and tapping the rest of the row opens its settings.
+
+<p align="center">
+  <img src="docs/plugins.png" width="400" alt="Names and prices over items on the ground, and the list of plugins on the bottom screen">
+</p>
+
+| Plugin | What it does |
+| --- | --- |
+| Slayer Tracker | Shows your Slayer task and how many kills are left. After logging in, it shows again at your next kill or new task, or when you check your progress with an enchanted gem or ring of slaying |
+| XP Drops | Shows the XP you gain floating up on the game |
+| Total XP | Shows all your XP added up, or what you gained since logging in |
+| XP Globes | Shows how far you are to the next level in what you are training |
+| Clue Levels | Adds easy, medium or hard to the name of a clue scroll |
+| Valuable Items | Colours the names of costly items in lists of actions |
+| Attack First | Lets a tap attack monsters with a higher level than yours |
+| Inventory Value | Adds up what everything you carry is worth |
+| Drop Button | Adds a button under the inventory. While it is lit, each tap drops one item |
+| Quick Reply | Answers your last private message with X (or the button you choose), or with a button in the Chat tab |
+| Ground Items | Shows names and prices over items on the ground. You can tag or hide items |
+| Player Names | Shows names over the players near you |
+| Status Bar | Shows Wi-Fi strength, the time and your battery at the top of the game |
+
+Grand Exchange prices come from a list that 2009scape publishes. The app downloads it as it starts, at most once a day, and only while a plugin that can use it is on. After you turn one of those on for the first time, restart the game to see the prices.
+
+The people who made the original plugins are named on each settings page and in [NOTICE.md](NOTICE.md).
 
 ## Feedback
 
-Found a bug or have a suggestion? Please post it on the [Issues page](https://github.com/deathbygin/2009scape-3ds/issues). For bugs, include your console model, what you were doing when it happened, and a photo if you can.
+Found a bug or have a suggestion? Press App Feedback on the Settings tab. Choose Report Issue or Request Feature, type it in and send it. It is posted on the [Issues page](https://github.com/deathbygin/2009scape-3ds/issues), where everyone can read it, and you don't need a GitHub account. This form is only for the 3DS app. For anything about 2009scape itself, go to [2009scape.org](https://2009scape.org).
+
+If you can't log in, or prefer to, post on the Issues page yourself. For bugs, include your console model, what you were doing when it happened, and a photo if you can. These files on the SD card help too:
+
+- `3ds/rs3ds/log.txt` is what the app did since you last opened it, and `log_before.txt` is the time before that. After a crash, send both. Reports from the app include the log unless you turn that off.
+- `luma/dumps/arm11/` has a file for each crash, if your custom firmware saves them. The newest one is the one to send.
+
+The log has the app version, the console model, memory use, connection errors and which parts of the map were loaded. It never has your name, password or chat, or the address of a private server.
+
+## Licence
+
+2009scape 3DS is free software under the [GNU Affero General Public License, version 3](LICENSE). You may use, change and share it. If you share it, changed or not, you have to do so under the same licence and make the source code available.
+
+It has this licence because much of it was translated from the 2009scape client and its plugins, which have it too. [NOTICE.md](NOTICE.md) lists what is based on what, and who made it. The game's art, music and other data are not covered by the licence and belong to their owners. The app doesn't come with the game's files. It downloads them from the 2009scape project's public GitLab page the first time you open it, and the game server sends any newer versions when you log in.
 
 ## Disclaimer
 

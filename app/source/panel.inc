@@ -1,6 +1,6 @@
 // The interface panel, drawn in software on whichever screen is not showing the game.
 
-enum { WIDGET_NONE, WIDGET_PLAY, WIDGET_RUN, WIDGET_SWAP, WIDGET_TAB_MAP, WIDGET_TAB_CHAT, WIDGET_LOGOUT, WIDGET_SOCIAL_ADD, WIDGET_SOCIAL_DEL, WIDGET_SOCIAL_MSG, WIDGET_CHAT_SAY, WIDGET_CHAT_PRIVATE, WIDGET_CHAT_QUICK, WIDGET_FILTER0, WIDGET_FILTER_END = WIDGET_FILTER0 + 3, WIDGET_REPORT, WIDGET_CLAN_SETUP, WIDGET_CLAN_KICK, WIDGET_CLAN_LOOT, WIDGET_WORLD_MAP, WIDGET_CONTROLS, WIDGET_HOUSE, WIDGET_GRAPHICS, WIDGET_AUDIO, WIDGET_WORN_STATS, WIDGET_WORN_DEATH, WIDGET_OPTION0, WIDGET_OPTION_END = WIDGET_OPTION0 + 3, WIDGET_TAB0 };
+enum { WIDGET_NONE, WIDGET_PLAY, WIDGET_RUN, WIDGET_SWAP, WIDGET_TAB_MAP, WIDGET_TAB_CHAT, WIDGET_LOGOUT, WIDGET_SOCIAL_ADD, WIDGET_SOCIAL_DEL, WIDGET_SOCIAL_MSG, WIDGET_CHAT_SAY, WIDGET_CHAT_PRIVATE, WIDGET_CHAT_QUICK, WIDGET_CHAT_REPLY, WIDGET_FILTER0, WIDGET_FILTER_END = WIDGET_FILTER0 + 3, WIDGET_REPORT, WIDGET_CLAN_SETUP, WIDGET_CLAN_KICK, WIDGET_CLAN_LOOT, WIDGET_WORLD_MAP, WIDGET_CONTROLS, WIDGET_PLUGINS, WIDGET_FEEDBACK, WIDGET_HOUSE, WIDGET_GRAPHICS, WIDGET_AUDIO, WIDGET_WORN_STATS, WIDGET_WORN_DEATH, WIDGET_OPTION0, WIDGET_OPTION_END = WIDGET_OPTION0 + 3, WIDGET_TAB0 };
 
 // The tabs of the original interface: seven along the top and seven along the bottom.
 enum { TAB_COMBAT, TAB_STATS, TAB_QUESTS, TAB_BAG, TAB_WORN, TAB_PRAYER, TAB_MAGIC,
@@ -139,6 +139,8 @@ static bool optionOn(int row) {
 #define WELCOME_PLAY_Y 186
 #define WELCOME_DAYS_MOST 10000
 
+static bool feedbackOn(void); // in feedback.inc
+
 static int panelLayout(int width, Widget* out) {
 	int n = 0;
 	if (online && net.inLobby) {
@@ -153,8 +155,11 @@ static int panelLayout(int width, Widget* out) {
 	int side = (width - TAB_BAR_W) / 2, right = side + TAB_BAR_W + 1;
 	out[n++] = (Widget){right, 1, width - right - 1, TAB_BAR_H - 2, WIDGET_RUN, "Run"};
 	out[n++] = (Widget){1, 1, side - 2, TAB_BAR_H - 2, WIDGET_TAB_MAP, "Map"};
-	out[n++] = (Widget){1, CONTENT_BOTTOM + 1, side - 2, TAB_BAR_H - 2, WIDGET_SWAP, "Swap"};
-	out[n++] = (Widget){right, CONTENT_BOTTOM + 1, width - right - 1, TAB_BAR_H - 2, WIDGET_TAB_CHAT, "Chat"};
+	bool leftpaw = prefs[PREF_LEFTPAW];
+	out[n++] = (Widget){1, CONTENT_BOTTOM + 1, side - 2, TAB_BAR_H - 2, leftpaw ? WIDGET_SWAP : WIDGET_TAB_CHAT, ""};
+	strcpy(out[n - 1].label, leftpaw ? "Swap" : "Chat");
+	out[n++] = (Widget){right, CONTENT_BOTTOM + 1, width - right - 1, TAB_BAR_H - 2, leftpaw ? WIDGET_TAB_CHAT : WIDGET_SWAP, ""};
+	strcpy(out[n - 1].label, leftpaw ? "Chat" : "Swap");
 	for (int i = 0; i < TAB_COUNT; i++) {
 		const TabPlace* t = &TAB_PLACES[i];
 		int base = i < 7 ? side : side + 3;
@@ -165,13 +170,16 @@ static int panelLayout(int width, Widget* out) {
 	if (panelTab == TAB_OPTIONS) {
 		int left = width / 2 - 150, right = width / 2 + 4, top = CONTENT_TOP + 24;
 		for (int i = 0; i < 3; i++) {
-			out[n] = (Widget){(i & 1) ? right : left, top + 46 * (i / 2), 146, 40, WIDGET_OPTION0 + i, ""};
+			out[n] = (Widget){(i & 1) ? right : left, top + 28 * (i / 2), 146, 26, WIDGET_OPTION0 + i, ""};
 			snprintf(out[n++].label, 16, "%s: %s", OPTION_ROWS[i].name, optionOn(i) ? "On" : "Off");
 		}
-		out[n++] = (Widget){right, top + 46, 146, 40, WIDGET_LOGOUT, "Log Out"};
-		out[n++] = (Widget){left, top + 92, 96, 40, WIDGET_HOUSE, "House"};
-		out[n++] = (Widget){left + 102, top + 92, 96, 40, WIDGET_GRAPHICS, "Graphics"};
-		out[n++] = (Widget){left + 204, top + 92, 96, 40, WIDGET_AUDIO, "Audio"};
+		out[n++] = (Widget){right, top + 28, 146, 26, WIDGET_LOGOUT, "Log Out"};
+		out[n++] = (Widget){left, top + 56, 146, 26, WIDGET_GRAPHICS, "Graphics"};
+		out[n++] = (Widget){right, top + 56, 146, 26, WIDGET_AUDIO, "Audio"};
+		out[n++] = (Widget){left, top + 84, 146, 26, WIDGET_CONTROLS, "Controls"};
+		out[n++] = (Widget){right, top + 84, 146, 26, WIDGET_HOUSE, "House"};
+		out[n++] = (Widget){left, top + 112, feedbackOn() ? 146 : 300, 26, WIDGET_PLUGINS, "Plugins"};
+		if (feedbackOn()) out[n++] = (Widget){right, top + 112, 146, 26, WIDGET_FEEDBACK, "App Feedback"};
 	} else if (panelTab == TAB_WORN) {
 		out[n++] = (Widget){width - 78, CONTENT_TOP + 6, 72, 34, WIDGET_WORN_STATS, "Stats"};
 		out[n++] = (Widget){width - 78, CONTENT_TOP + 46, 72, 34, WIDGET_WORN_DEATH, "On death"};
@@ -192,9 +200,17 @@ static int panelLayout(int width, Widget* out) {
 		out[n++] = (Widget){6 + quarter * 2, barY, quarter - 2, 21, WIDGET_CLAN_KICK, "Kick"};
 		out[n++] = (Widget){6 + quarter * 3, barY, quarter, 21, WIDGET_CLAN_LOOT, "LootShare"};
 	} else if (panelTab == TAB_CHAT) {
-		out[n++] = (Widget){6, barY, third - 2, 21, WIDGET_CHAT_SAY, "Say"};
-		out[n++] = (Widget){8 + third, barY, third - 2, 21, WIDGET_CHAT_QUICK, "Quick"};
-		out[n++] = (Widget){10 + 2 * third, barY, third - 2, 21, WIDGET_CHAT_PRIVATE, "Private"};
+		if (prefs[PREF_REPLY] && prefs[PREF_REPLY_WITH] != 1) {
+			int part = (width - 12) / 4;
+			out[n++] = (Widget){6, barY, part - 2, 21, WIDGET_CHAT_SAY, "Say"};
+			out[n++] = (Widget){6 + part, barY, part - 2, 21, WIDGET_CHAT_QUICK, "Quick"};
+			out[n++] = (Widget){6 + part * 2, barY, part - 2, 21, WIDGET_CHAT_PRIVATE, "Private"};
+			out[n++] = (Widget){6 + part * 3, barY, part, 21, WIDGET_CHAT_REPLY, "Reply"};
+		} else {
+			out[n++] = (Widget){6, barY, third - 2, 21, WIDGET_CHAT_SAY, "Say"};
+			out[n++] = (Widget){8 + third, barY, third - 2, 21, WIDGET_CHAT_QUICK, "Quick"};
+			out[n++] = (Widget){10 + 2 * third, barY, third - 2, 21, WIDGET_CHAT_PRIVATE, "Private"};
+		}
 		// The bar under the original's chat: who is heard, and reporting someone.
 		static const char* const NAMES[3] = {"Public", "Private", "Trade"};
 		int quarter = (width - 12) / 4;
@@ -204,7 +220,6 @@ static int panelLayout(int width, Widget* out) {
 		}
 		out[n++] = (Widget){6 + quarter * 3, CONTENT_TOP + 1, quarter, 23, WIDGET_REPORT, "Report"};
 	} else if (panelTab == TAB_MAP) {
-		out[n++] = (Widget){176, 126, 136, 28, WIDGET_CONTROLS, "Controls"};
 		out[n++] = (Widget){176, 160, 136, 28, WIDGET_WORLD_MAP, "World Map"};
 	}
 	return n;
@@ -345,6 +360,11 @@ static void drawTabBars(u8* fb, int width) {
 		if (tabFlashOff(i) || net_component_hidden(&net, 548 << 16 | (tabComponent(i) + 7)) == 1) continue;
 		drawSprite(fb, width, &tabIcons[i], base + t->iconX, y + t->iconY);
 	}
+}
+
+// Whether the tab itself is what drawPanel shows. Anything over it takes every press, so nothing in a tab may answer then.
+static bool tabInFront(void) {
+	return mapVisible() && !dialogInFront() && !pageActive() && !guideActive() && !journalActive() && !screenActive();
 }
 
 static void drawPanel(u8* fb, int width) {
@@ -531,6 +551,7 @@ static void cursorFollow(void) {
 static bool menuOpen;
 static bool menuOverGame(void);
 static void menuDraw(u8* fb);
+static void drawPanelTip(u8* fb, int width);
 
 static void panelPresent(void) {
 	gfxScreen_t screen = panelScreen();
@@ -538,6 +559,7 @@ static void panelPresent(void) {
 	u8* fb = gfxGetFramebuffer(screen, GFX_LEFT, NULL, NULL);
 	drawPanel(fb, width);
 	if (menuOpen && !menuOverGame()) menuDraw(fb);
+	else drawPanelTip(fb, width);
 	arrowOn = NULL;
 	if (gameOnBottom) arrowPut(fb);
 	GSPGPU_FlushDataCache(fb, (u32)(width * SCREEN_H * 3));

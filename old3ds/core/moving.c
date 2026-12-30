@@ -111,6 +111,7 @@ static void add_place(Collector* c, int id, int level, int x, int y, int layer, 
 	MovingPlace p = {(uint16_t)id, (uint8_t)level, (uint8_t)x, (uint8_t)y, (uint8_t)layer, 0, -1, .dynamic = -1};
 	add_part(c, &p, a, placeA[0], placeA[1], placeA[2]);
 	if (b) add_part(c, &p, b, placeB[0], placeB[1], placeB[2]);
+	if (layer == 3) for (int i = 0; i < p.partCount; i++) p.parts[i].y -= SCENE_GROUND_LIFT;
 	if (p.partCount == 0 || (b && b->kind == ENTITY_LIT && p.partCount < 2)) return;
 	if (s->placeCount == s->placeRoom) {
 		int room = s->placeRoom ? s->placeRoom * 2 : 128;
@@ -154,10 +155,9 @@ static void find_objects(MovingSet* s, const Mesh* mesh) {
 
 void moving_collect(MovingSet* out, const Scene* s, const Mesh* mesh, const uint32_t* palette, int seq) {
 	Collector c = {out, s, palette, seq};
-	const SceneFew few = scene_tiles(s);
-	for (int l = few.lowLevel; l < few.highLevel; l++)
-		for (int x = few.lowX; x < few.highX; x++)
-			for (int y = few.lowY; y < few.highY; y++) {
+	for (int l = s->low[0]; l < s->high[0]; l++)
+		for (int x = s->low[1]; x < s->high[1]; x++)
+			for (int y = s->low[2]; y < s->high[2]; y++) {
 				const SceneTile* t = &s->tiles[l][x][y];
 				if (t->wall) {
 					int at[3] = {t->wall->xFine, t->wall->zFine, t->wall->yFine};

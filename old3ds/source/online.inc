@@ -110,22 +110,21 @@ static bool loadFromServer(void) {
 	char name[32];
 	snprintf(name, sizeof(name), "zone_%d_%d", net.zoneX, net.zoneY);
 	mapCancel();
-	forgetAnimations(true); // the scene builder needs the memory back
+	forgetAnimations(); // the scene builder needs the memory back
 	bool ok = loadZone(net.zoneX, net.zoneY, (const int32_t (*)[4])net.keys, net.regionCount, serverPieces(), net.localX, net.localY, net.plane, name);
 	if (ok) placePlayerInstantly();
+	mapFailedAt = ok ? 0 : nowMs() | 1;
 	walkFlagX = walkFlagY = -1;
 	testLog(ok ? loadReport : statusLine);
 	panelDirty = true;
 	return ok;
 }
 
-// The server has moved us to a new area. If the player is still on the old map, play goes on while the new one is built.
+// The server has moved us to a new area. If the player is still on the old map, play goes on, and a new one is built if it is needed.
 static bool changeArea(void) {
 	if (menuOpen) closeMenu(); // its entries hold tiles of the old area
-	struct mallinfo info = mallinfo();
-	if (info.uordblks > MAP_HEAP_BUSY) forgetAnimations(false);
-	step("area_animations");
-	if (!mapBeginBackground()) return loadFromServer();
+	if (!mapEnterArea()) return loadFromServer();
+	step("enter_area");
 	net.rebuildPending = 0;
 	panelDirty = true;
 	return true;
@@ -235,6 +234,7 @@ static bool goOnline(void) {
 	if (loginFailure == -7) loginFailure = -3;
 	if (loginFailure != 0) {
 		snprintf(statusLine, sizeof(statusLine), "Login failed: %.70s", net.error);
+		logLine("%s: %d, reply %d, %s", reconnecting ? "reconnect" : "login", loginFailure, net.reply, net.error);
 		if (net.sock > 0) net_close(&net);
 		return false;
 	}
@@ -257,6 +257,8 @@ static bool goOnline(void) {
 	loadFonts();
 	if (!reconnecting) audioEnterGame();
 	online = true;
+	logLine("%s, %s server, port %d", reconnecting ? "back in the game" : "logged in", strcasecmp(serverHost, SERVER_USUAL) == 0 ? "2009scape" : "other", serverPort);
+	logMemory("in the game");
 	return true;
 }
 
@@ -275,6 +277,7 @@ static bool updateOnline(double frameMs, bool* sceneReady) {
 	stepsBegin();
 	if (net_poll(&net, nowMs()) != 0) {
 		snprintf(statusLine, sizeof(statusLine), "Disconnected: %.70s", net.error);
+		logLine("left the game: %s%s", net.error, logoutPressed ? " (Log Out was pressed)" : "");
 		online = false;
 		panelDirty = true;
 		return false;
@@ -286,21 +289,9 @@ static bool updateOnline(double frameMs, bool* sceneReady) {
 	step("mapFinishBackground");
 	if (arrived > 0) panelDirty = true;
 	if (arrived < 0) *sceneReady = loadFromServer();
-	// Object changes belong to the new map, so they wait until it is here.
-#ifdef OLD3DS
-	if (!areaWaits && (!mapThread || mapJob->more)) { // more of the same map is no reason to wait
-#else
-	if (!mapThread) {
-#endif
-		if (net.changeCount > 0 && changeHere(net.changeHead)) {
-			waitForGpu();
-			step("waitForGpu");
-			applyChanges();
-		}
-		step("applyChanges");
-		if (*sceneReady) statesUpdate();
-		step("statesUpdate");
-	}
+	// Without a map there is nothing to see, and the server may not name another area for a long time.
+	if (!*sceneReady && mapFailedAt && !net.inLobby && nowMs() - mapFailedAt >= MAP_RETRY_MS) *sceneReady = loadFromServer();
+	changesDue = *sceneReady; // done in renderGame, where the GPU rests anyway
 	if (net.flagCleared) {
 		net.flagCleared = 0;
 		walkFlagX = walkFlagY = -1;
@@ -324,6 +315,8 @@ static bool updateOnline(double frameMs, bool* sceneReady) {
 	updateDialog();
 	step("updateDialog");
 	updateBag();
+	dropUpdate();
+	replyUpdate();
 	step("updateBag");
 	updateQuests();
 	step("updateQuests");
@@ -416,7 +409,6 @@ static void drawPlayerMarker(void) {
 			out[11] = 255;
 		}
 	}
-	GSPGPU_FlushDataCache(v, MARKER_VERTS * VERT_SIZE);
 	C3D_CullFace(GPU_CULL_NONE);
 	C3D_BufInfo* buf = C3D_GetBufInfo();
 	BufInfo_Init(buf);
@@ -442,7 +434,6 @@ static void drawGameCursor(void) {
 		out[8] = out[9] = out[10] = shade;
 		out[11] = 255;
 	}
-	GSPGPU_FlushDataCache(v, CURSOR_VERTS * VERT_SIZE);
 	C3D_Mtx ortho;
 	Mtx_OrthoTilt(&ortho, 0.0f, 400.0f, 240.0f, 0.0f, -1.0f, 1.0f, true);
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uLoc_mvp, &ortho);

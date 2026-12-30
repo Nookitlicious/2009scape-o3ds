@@ -461,7 +461,7 @@ static void combatPlace(int index, int width, int* x, int* y, int* w) {
 }
 
 static int combatButtonAt(int px, int py, int width) {
-	if (panelTab != TAB_COMBAT || !mapVisible() || dialogActive() || journalActive()) return -1;
+	if (panelTab != TAB_COMBAT || !tabInFront()) return -1;
 	for (int i = 0; i < combatButtonCount; i++) {
 		int x, y, w;
 		combatPlace(i, width, &x, &y, &w);
@@ -564,10 +564,12 @@ static void pressLogout(void) {
 }
 
 static void updateSummon(void);
+static void panelTipHover(void);
 
 // Runs once per frame while the tab is showing.
 static void updateTabs(void) {
 	updateSummon();
+	panelTipHover();
 	if (!mapVisible()) return;
 	followTabs();
 	int width = gameOnBottom ? 400 : 320;

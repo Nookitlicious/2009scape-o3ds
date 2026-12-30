@@ -1,4 +1,8 @@
-// Applies the server's object changes, such as a door opening, to the world already on screen.
+// Applies the server's object changes, such as a door opening, to the world already on screen. They are also remembered, since
+// the server tells of each only once, and every new map begins as the map files have it.
+//
+// Places are measured from the corner of the map on screen here. Only the list of what can be pressed is in the server's
+// coordinates, and mapShiftX and mapShiftY are between the two.
 
 #define DYNAMIC_POOL_SIZE (2u * 1024 * 1024)
 #define MAX_DYNAMIC 256
@@ -128,7 +132,7 @@ static void takeAway(int level, int x, int y, int layer, int id) {
 	}
 	for (int i = 0; i < pickCount; i++) {
 		PickObject* p = &pickList[i];
-		if (p->level == level && p->tileX == x && p->tileY == y && p->layer == layer && (id == -1 || p->id == id)) p->hidden = 1;
+		if (p->level == level && p->tileX == x - mapShiftX && p->tileY == y - mapShiftY && p->layer == layer && (id == -1 || p->id == id)) p->hidden = 1;
 	}
 }
 
@@ -161,18 +165,10 @@ static void compactChanges(void) {
 	pickCount = kept;
 }
 
-// So that making one object does not go through all the tiles there are, several times over.
-static void sceneOnly(int id, int level, int x, int y) {
-	const LocDef* d = scene_get_loc(&scene, id);
-	const int side = d ? d->width > d->length ? d->width : d->length : 1;
-	scene_only(&scene, level, x, y, side > 0 ? side : 1, side > 0 ? side : 1);
-}
-
 static void addAt(int id, int level, int plane, int x, int y, int shape, int rotation) {
 	if (dynamicCount >= MAX_DYNAMIC || dynamicUsed > DYNAMIC_POOL_SIZE * 3 / 4) compactChanges(); // changes are only applied while the GPU is idle
 	if (dynamicCount >= MAX_DYNAMIC) return;
 	LocPlacement placement = {id, shape, rotation, level, x, y};
-	sceneOnly(id, level, x, y);
 	scene_add_loc(&scene, &placement);
 	step("add_loc");
 	audioAppend(&scene);
@@ -205,7 +201,16 @@ static void addAt(int id, int level, int plane, int x, int y, int shape, int rot
 	}
 	if (pickCount < MAX_PICK_OBJECTS) {
 		int added = pick_build(&scene, pickList + pickCount, MAX_PICK_OBJECTS - pickCount);
-		for (int i = 0; i < added; i++) pickList[pickCount + i].dynamic = 1;
+		for (int i = 0; i < added; i++) {
+			PickObject* p = &pickList[pickCount + i];
+			p->dynamic = 1;
+			p->tileX = (int16_t)(p->tileX - mapShiftX);
+			p->tileY = (int16_t)(p->tileY - mapShiftY);
+			p->minX = (int16_t)(p->minX - mapShiftX * 128);
+			p->maxX = (int16_t)(p->maxX - mapShiftX * 128);
+			p->minZ = (int16_t)(p->minZ - mapShiftY * 128);
+			p->maxZ = (int16_t)(p->maxZ - mapShiftY * 128);
+		}
 		pickCount += added;
 	}
 	step("add_rest");
@@ -237,11 +242,129 @@ static void resetChunk(int chunkX, int chunkY) {
 	}
 	for (int i = 0; i < pickCount; i++) {
 		PickObject* p = &pickList[i];
-		if (p->tileX >= chunkX && p->tileX < chunkX + 8 && p->tileY >= chunkY && p->tileY < chunkY + 8) p->hidden = p->dynamic;
+		int x = p->tileX + mapShiftX, y = p->tileY + mapShiftY;
+		if (x >= chunkX && x < chunkX + 8 && y >= chunkY && y < chunkY + 8) p->hidden = p->dynamic;
 	}
 }
 
-#define CHANGES_MS 8 // in one frame; what is left waits for the next
+// ---- what the server has changed so far ----
+
+#define MAX_STANDING 1024
+#define CHANGES_MS_A_FRAME 6 // the last one may go over it
+#define STANDING_MS_A_FRAME 4 // for those out of sight
+
+typedef struct {
+	int id;       // or -1 if the place was emptied
+	u16 x, y;     // in the world
+	u8 plane, shape, rotation;
+	bool waiting; // not yet done to the map on screen
+	bool doubted; // the server is telling anew what has changed there, and has not come to this one
+} StandingChange;
+
+static StandingChange standing[MAX_STANDING];
+static int standingCount = 0;
+static bool standingWaits = false; // any of them may be waiting
+static long standingLost = 0;
+static bool changesIdle = false; // the GPU has been waited for in this frame
+static long changesSince = 0; // when this frame began with them
+static long changesKept = 0; // that the server told again, and that were there already
+
+static void changesHold(void) {
+	if (!changesIdle) waitForGpu();
+	changesIdle = true;
+}
+
+// Every change has to be done again, on a map that has none of them.
+static void changesWait(void) {
+	for (int i = 0; i < standingCount; i++) standing[i].waiting = true;
+	standingWaits = standingCount > 0;
+}
+
+static void changesForget(void) {
+	standingCount = 0;
+	standingWaits = false;
+}
+
+// The server's area has moved. What is outside it now, the server tells again once it comes back, so until then it is as the
+// map files have it.
+static void changesLeave(void) {
+	changesIdle = false;
+	int west = (net.zoneX - 6) * 8, south = (net.zoneY - 6) * 8, kept = 0, chunk = -1;
+	for (int i = 0; i < standingCount; i++) {
+		StandingChange s = standing[i];
+		if (s.x >= west && s.y >= south && s.x < west + SCENE_SIZE && s.y < south + SCENE_SIZE) {
+			standing[kept++] = s;
+			continue;
+		}
+		int x = (s.x >> 3) - (mapZoneX - 6), y = (s.y >> 3) - (mapZoneY - 6);
+		if (!mapLoaded || x < 0 || y < 0 || x >= WORLD_ZONES || y >= WORLD_ZONES || chunk == (x << 8 | y)) continue;
+		chunk = x << 8 | y;
+		changesHold();
+		resetChunk(x * 8, y * 8);
+	}
+	standingCount = kept;
+}
+
+static StandingChange* standingAt(int x, int y, int plane, int layer) {
+	for (int i = 0; i < standingCount; i++) {
+		StandingChange* s = &standing[i];
+		if (s->x == x && s->y == y && s->plane == plane && SHAPE_LAYERS[s->shape] == layer) return s;
+	}
+	return NULL;
+}
+
+// Returns NULL if it is known already, and nothing has to be done.
+static StandingChange* changeRemember(const NetLocChange* c) {
+	int x = (net.zoneX - 6) * 8 + c->x, y = (net.zoneY - 6) * 8 + c->y, id = c->kind == NET_CHANGE_ADD ? c->id : -1;
+	StandingChange* known = standingAt(x, y, c->plane, SHAPE_LAYERS[c->shape]);
+	if (known && known->doubted && known->id == id && (id == -1 || (known->shape == c->shape && known->rotation == c->rotation))) {
+		known->doubted = false;
+		changesKept++;
+		return NULL;
+	}
+	int at = known ? (int)(known - standing) : standingCount;
+	if (at == MAX_STANDING) { // the oldest has to go
+		memmove(standing, standing + 1, sizeof(standing) - sizeof(standing[0]));
+		standingCount = --at;
+		standingLost++;
+	}
+	if (at == standingCount) standingCount++;
+	standing[at] = (StandingChange){id, (u16)x, (u16)y, c->plane, c->shape, c->rotation, true, false};
+	return &standing[at];
+}
+
+// The server is about to tell again what has changed in a chunk. Most of it is usually what is known already, and that is not
+// taken down only to be put up again. What it does not come back to goes in changesDoubted. Returns false if nothing was known.
+static bool changesReset(int chunkX, int chunkY) {
+	int x = (net.zoneX - 6) * 8 + chunkX, y = (net.zoneY - 6) * 8 + chunkY;
+	bool any = false;
+	for (int i = 0; i < standingCount; i++)
+		if (standing[i].x >= x && standing[i].x < x + 8 && standing[i].y >= y && standing[i].y < y + 8) any = standing[i].doubted = true;
+	return any;
+}
+
+// What the server did not tell again is gone. Only a whole chunk can go back to the way the map files have it, so the others
+// in it are then done anew.
+static void changesDoubted(void) {
+	for (int i = 0; i < standingCount; i++) {
+		if (!standing[i].doubted) continue;
+		int chunkX = standing[i].x >> 3, chunkY = standing[i].y >> 3, kept = 0, x = chunkX - (mapZoneX - 6), y = chunkY - (mapZoneY - 6);
+		if (x >= 0 && y >= 0 && x < WORLD_ZONES && y < WORLD_ZONES) {
+			changesHold();
+			resetChunk(x * 8, y * 8);
+		}
+		for (int k = 0; k < standingCount; k++) {
+			StandingChange s = standing[k];
+			if (s.x >> 3 == chunkX && s.y >> 3 == chunkY) {
+				if (s.doubted) continue;
+				s.waiting = standingWaits = true;
+			}
+			standing[kept++] = s;
+		}
+		standingCount = kept;
+		i = -1;
+	}
+}
 
 // What the server puts somewhere needs its models from the card. They are read by the loader before the change is made, for as
 // many changes as are waiting, and until then the change waits: a door opens a picture or two later, but nothing stands still.
@@ -255,8 +378,7 @@ static struct {
 	Js5Buffer files[LOCS_FILES];
 } locsWork;
 static bool locsHere = false; // the work is done and belongs to the game
-static long locsAskedAt = 0;
-static int locsAskedFor = -1;
+static u32 locsAskedAt = 0;
 
 static void locsRun(ModelSource* models) {
 	locsWork.fileCount = 0;
@@ -288,64 +410,107 @@ static int locsTake(uint32_t model, Js5Buffer* out) {
 	return 0;
 }
 
-static bool changeHere(int at) {
-	const NetLocChange* c = &net.changes[at];
-	if (!loaderThread || (c->kind != NET_CHANGE_ADD && c->kind != NET_CHANGE_ANIM)) return true;
+static bool locsHas(int id) {
+	for (int i = 0; i < locsWork.count; i++) if (locsWork.ids[i] == id) return true;
+	return false;
+}
+
+// Whether an object can be made now without waiting for the card. Asks for it if not, so it has to be asked every frame.
+static bool changeHere(int id) {
+	if (!loaderThread || id == -1) return true;
 	if (locsJob.state == JOB_DONE) {
 		__dmb();
 		locsJob.state = JOB_IDLE;
 		locsHere = true;
 	}
-	for (int i = 0; locsHere && i < locsWork.count; i++) if (locsWork.ids[i] == c->id) return true;
-	if (locsAskedFor != c->id) {
-		locsAskedFor = c->id;
-		locsAskedAt = nowMs();
-	}
-	if (nowMs() - locsAskedAt > LOCS_WAIT_MS) return true;
-	if (locsJob.state != JOB_IDLE) return false;
+	if (locsHere && locsHas(id)) return true;
+	const bool late = (u32)nowMs() - locsAskedAt > LOCS_WAIT_MS;
+	if (locsJob.state != JOB_IDLE) return late; // the loader has more to do than this
+	if (locsHere && !late) for (int i = 0; i < standingCount; i++) if (standing[i].waiting && standing[i].id != -1 && locsHas(standing[i].id)) return false; // those go first
 	for (int i = 0; i < locsWork.fileCount; i++) free(locsWork.files[i].data);
 	locsHere = false;
-	locsWork.count = locsWork.fileCount = 0;
-	for (int n = 0; n < net.changeCount && locsWork.count < LOCS_AT_ONCE; n++) {
-		const NetLocChange* next = &net.changes[(net.changeHead + n) % NET_MAX_CHANGES];
-		if (next->kind != NET_CHANGE_ADD && next->kind != NET_CHANGE_ANIM) continue;
-		int k = 0;
-		while (k < locsWork.count && locsWork.ids[k] != next->id) k++;
-		if (k == locsWork.count) locsWork.ids[locsWork.count++] = next->id;
-	}
+	locsWork.fileCount = 0;
+	locsWork.count = 1;
+	locsWork.ids[0] = id;
+	for (int i = 0; i < standingCount && locsWork.count < LOCS_AT_ONCE; i++) if (standing[i].waiting && standing[i].id != -1 && !locsHas(standing[i].id)) locsWork.ids[locsWork.count++] = standing[i].id;
+	locsAskedAt = (u32)nowMs();
 	loaderStart(&locsJob);
 	return false;
 }
 
+// Does one to the map on screen, if there is a map at that place.
+static void changeShow(StandingChange* s) {
+	int x = s->x - (mapZoneX - 6) * 8, y = s->y - (mapZoneY - 6) * 8;
+	if (x < keptMinX || y < keptMinY || x > keptMaxX || y > keptMaxY) return; // it waits for the next map
+	s->waiting = false;
+	int level = actualLevel(s->plane, x, y);
+	if (level >= SCENE_LEVELS) return;
+	changesHold();
+	removeAt(level, x, y, SHAPE_LAYERS[s->shape]);
+	if (s->id != -1) addAt(s->id, level, s->plane, x, y, s->shape, s->rotation);
+	panelDirty = true;
+}
+
+// What can be seen comes first, and the rest after it. A few at a time, since each is made from its models.
+static void changesCatchUp(void) {
+	if (!standingWaits) return;
+	standingWaits = false;
+	int hereX = net_world_x(&net), hereY = net_world_y(&net), near = RADII[radiusIndex] + 4;
+	for (int pass = 0; pass < 2; pass++)
+		for (int i = 0; i < standingCount; i++) {
+			StandingChange* s = &standing[i];
+			if (!s->waiting) continue;
+			if (pass == 0 && (abs(s->x - hereX) > near || abs(s->y - hereY) > near)) continue;
+			if (nowMs() - changesSince >= (pass ? STANDING_MS_A_FRAME : CHANGES_MS_A_FRAME)) {
+				standingWaits = true;
+				return;
+			}
+			if (!changeHere(s->id)) {
+				standingWaits = true;
+				continue;
+			}
+			changeShow(s);
+		}
+}
+
+// While a map is built there may be next to nothing left, and then changes wait a few frames.
+#define CHANGES_ROOM (1024 * 1024)
+static bool changesNoMemory(void) {
+	if (!mapThread || (net.changeCount == 0 && !standingWaits)) return false;
+	struct mallinfo info = mallinfo();
+	return (long)__ctru_heap_size - (long)info.arena + (long)info.fordblks < CHANGES_ROOM;
+}
+
 static void applyChanges(void) {
 	NetLocChange c;
-	u64 began = svcGetSystemTick();
-	int lastX = -1, lastY = -1;
-	while (net.changeCount > 0) {
-		// Many come at once with a new area. What happens on one square, such as a door that turns, is never split.
-		const NetLocChange* next = &net.changes[net.changeHead];
-		if (!changeHere(net.changeHead)) return;
-		bool same = next->x == lastX && next->y == lastY;
-		if (lastX >= 0 && !same && svcGetSystemTick() - began > (u64)(CHANGES_MS * CPU_TICKS_PER_MSEC)) return;
-		net_next_change(&net, &c);
-		lastX = c.x;
-		lastY = c.y;
-		if (c.kind == NET_CHANGE_RESET) {
-			resetChunk(c.x, c.y);
-			step("reset_chunk");
-			continue;
-		}
+	changesIdle = false;
+	changesSince = nowMs();
+	scene.keepModels = 1; // the same few are asked for again and again
+	while (net_next_change(&net, &c)) {
 		if (c.x >= SCENE_SIZE || c.y >= SCENE_SIZE || c.shape > 22) continue;
-		int level = actualLevel(c.plane, c.x, c.y);
-		if (level >= SCENE_LEVELS) continue;
-		if (c.kind == NET_CHANGE_ANIM) {
-			movingOnce(c.id, level, c.x, c.y, SHAPE_LAYERS[c.shape], c.shape, c.rotation);
+		int x = c.x + mapShiftX, y = c.y + mapShiftY;
+		bool here = x >= keptMinX && y >= keptMinY && x <= keptMaxX && y <= keptMaxY;
+		if (c.kind == NET_CHANGE_RESET) {
+			if (changesReset(c.x, c.y) || !standingLost) continue;
+			changesHold();
+			resetChunk(x, y);
 			continue;
 		}
-		removeAt(level, c.x, c.y, SHAPE_LAYERS[c.shape]);
-		step("remove");
-		if (c.kind == NET_CHANGE_ADD) addAt(c.id, level, c.plane, c.x, c.y, c.shape, c.rotation);
+		if (c.kind == NET_CHANGE_ANIM) {
+			int level = here ? actualLevel(c.plane, x, y) : SCENE_LEVELS;
+			if (level >= SCENE_LEVELS) continue;
+			StandingChange* s = standingAt((net.zoneX - 6) * 8 + c.x, (net.zoneY - 6) * 8 + c.y, c.plane, SHAPE_LAYERS[c.shape]);
+			if (s && s->waiting) changeShow(s); // or there would be nothing to move
+			changesHold();
+			movingOnce(c.id, level, x, y, SHAPE_LAYERS[c.shape], c.shape, c.rotation);
+			continue;
+		}
+		StandingChange* s = changeRemember(&c);
 		changesApplied++;
-		panelDirty = true;
+		if (!s) continue;
+		if (nowMs() - changesSince < CHANGES_MS_A_FRAME && changeHere(s->id)) changeShow(s);
+		else standingWaits = true;
 	}
+	changesDoubted();
+	changesCatchUp();
 }

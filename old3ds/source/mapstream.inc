@@ -168,6 +168,7 @@ static bool streamInstallArea(void) {
 	hiddenRestoreAll();
 	movingForgetExtra();
 	resetChanges();
+	changesWait(); // what the server changed has to be done again
 	SceneWindow old = {.on = 1};
 	for (int y = 0; y < SCENE_SECTORS; y++) for (int x = 0; x < SCENE_SECTORS; x++) if (window_has(&job->kept, x + dx, y + dy)) old.rows[y] |= (u16)(1u << x);
 	stream_drop(&mesh, &old, streamMap);
@@ -254,6 +255,7 @@ static void streamJobRun(MapJob* job) {
 	memset(&job->timing, 0, sizeof(job->timing));
 	job->minimapMs = job->meshMs = 0;
 	job->pickCount = 0;
+	model_short = 0;
 	scene_keeps_files = 1;
 	if (job->more) {
 		job->scene.window = job->need;
@@ -273,6 +275,8 @@ static void streamJobRun(MapJob* job) {
 			job->inPieces ? (const int32_t (*)[WORLD_ZONES][WORLD_ZONES])job->pieces : NULL, loadingMap ? loadingClock : nowMs, &job->timing);
 		world.record = NULL;
 	}
+	// Some of it is missing for want of memory. It is made once more, and if there is no more then, this will do.
+	if (job->rc == 0 && model_short && mapThread && !streamFailures) job->rc = MAP_NO_MEMORY;
 	long t1 = nowMs(), t2 = t1;
 	if (job->rc == 0) {
 		job->pickCount = pick_build(&job->scene, job->picks, MAX_PICK_OBJECTS);
@@ -322,6 +326,7 @@ static void streamThreadMain(void* arg) {
 	MapJob* job = arg;
 	cacheRank = 2;
 	streamJobRun(job);
+	if (!world.cancel) mapLog(job); // here, since the card is too slow for the game to wait for
 	__dmb();
 	job->done = 1;
 }
@@ -413,7 +418,7 @@ static void streamUpdate(void) {
 	stream_minus(&need, &want, &streamHave);
 	if (stream_count(&need) == 0) return;
 	struct mallinfo info = mallinfo();
-	if ((u32)info.uordblks + STREAM_HEAP_MORE > __ctru_heap_size) forgetAnimations(false);
+	if ((u32)info.uordblks + STREAM_HEAP_MORE > __ctru_heap_size) anim_drop_unused(ANIMS_KEPT_MS);
 	stream_nearest(&need, streamMiddleX, streamMiddleY, streamAtOnce(STREAM_MORE));
 	waitForGpu();
 	streamDrop(&want);
@@ -455,7 +460,6 @@ static bool streamInit(void) {
 	mesh.objects = malloc(sizeof(MeshObject) * MESH_MAX_OBJECTS);
 	mesh.parts = malloc(sizeof(MeshParts) * MESH_MAX_CHUNKS);
 	mapJob->spans = malloc(sizeof(MeshSpan) * MESH_MAX_CHUNKS);
-	if (mesh_reserve() != 0) return false;
 	scene_keep_files(STREAM_FILES); // only slower without
 	return mesh.objects && mesh.parts && mapJob->spans;
 }

@@ -193,8 +193,8 @@ static bool gapsCameraTest(void) {
 			for (int i = x - 4; i <= x + 4; i++) for (int j = y - 4; j <= y + 4; j++) if (scene.terrain.heights[0][x][y] - scene.terrain.heights[0][i][j] > up) up = scene.terrain.heights[0][x][y] - scene.terrain.heights[0][i][j];
 			if (up > best) {
 				best = up;
-				bestX = x;
-				bestY = y;
+				bestX = x - mapShiftX;
+				bestY = y - mapShiftY;
 			}
 		}
 	char command[40];
@@ -214,7 +214,7 @@ static bool gapsCameraTest(void) {
 		if (fabsf(targetX - lastX) > stepMost) stepMost = fabsf(targetX - lastX);
 		lastX = targetX;
 	}
-	gameFrames(4000);
+	for (int i = 0; i < 300; i++) gameFrames(1); // by frames, since each counts as 16.7 ms however long it takes
 	float rest = fabsf(playerViewX - targetX) + fabsf(playerViewZ - targetZ);
 	overCommand("tele 3222 3218 0", 5000);
 	fprintf(testOut, "gaps_camera open=%.0f steep=%.0f eye=%.1f->%.1f beside=%.0f jumped=%.2f behind=%.2f step=%.3f rest=%.3f\n", open, steep, near, far, beside, jumped, behind, stepMost, rest);

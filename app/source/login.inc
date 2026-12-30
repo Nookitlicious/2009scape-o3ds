@@ -248,7 +248,7 @@ static void loginDrawBottom(void) {
 		drawLoginButton(fb, "Log In", LOGIN_BUTTON_X);
 		drawLoginButton(fb, "Exit", EXIT_BUTTON_X);
 		}
-		drawCentred(fb, 320, &smallFont, "Unofficial 3DS Client - 1.0-beta", 160, 226, 255, 255, 255);
+		drawCentred(fb, 320, &smallFont, "Unofficial 3DS Client - " APP_VERSION, 160, 226, 255, 255, 255);
 		GSPGPU_FlushDataCache(fb, 320 * SCREEN_H * 3);
 		gfxScreenSwapBuffers(GFX_BOTTOM, false);
 		gspWaitForVBlank();
@@ -461,6 +461,7 @@ static bool filesUpdate(void) {
 		loginFailure = rc;
 		return false;
 	}
+	if (rc != 0) logLine("game files from the server: %d", rc);
 	if (rc > 0) loginSay("Connecting...");
 	for (int a = 0; a < JS5_MAX_ARCHIVES; a++) {
 		if (!(changed >> a & 1) || !world.cache.index[a].groups) continue;
@@ -623,7 +624,14 @@ static void sessionForget(void) {
 }
 
 // Puts everything back as it was before logging in, ready for another session.
+static char replyTo[16]; // in social.inc
+static bool xpFresh;
+static long long totalStart;
+
 static void endSession(void) {
+	xpFresh = true;
+	totalStart = -1;
+	replyTo[0] = 0;
 	if (net.sock > 0) net_close(&net);
 	online = quitOpen = false;
 	audioQuiet();
@@ -714,5 +722,6 @@ static bool reconnect(bool* sceneReady) {
 		if (net.reply != 0 && net.reply != 5) break; // it answered, and waiting will not change it
 	}
 	reconnecting = false;
+	if (!back) logLine("could not get back in");
 	return back;
 }

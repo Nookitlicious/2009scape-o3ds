@@ -47,7 +47,7 @@ static int uLoc_place, uLoc_haze, uLoc_wash;
 #define RIPPLES 16
 static C3D_Tex ripples[RIPPLES];
 static C3D_Tex nothingTexture; // stays in the second place when it is not used, which citro3d cannot empty: it reads from NULL
-static bool shadowsOff = false, waterOff = false, ripplesHeld = false, bottomOff = false; // for comparisons in the self-test
+static bool shadowsOff = false, waterOff = false, bottomOff = false; // for comparisons in the self-test
 
 static bool waterShown(void) {
 	return waterReady && !waterOff && prefs[PREF_WATER] && mapDetail.sea;
@@ -69,6 +69,10 @@ static void shadowForget(int square) {
 }
 
 static void shadowsListObjects(void) {
+	if (shadowJob.on && !shadowJob.whole) { // it was half way through the old list
+		shadowJob.on = false;
+		shadowSquares[shadowJob.square].stale = true;
+	}
 	u32 at = 0;
 	for (int k = 0; k <= GROUND_SQUARES; k++) {
 		while (at < mesh.objectCount && mesh.chunks[mesh.objects[at].chunk].sector < (u32)k) at++;
@@ -340,13 +344,40 @@ static void shadowsFill(void) {
 
 // ---- drawing over the ground ----
 
-static void layBegin(void) {
+// What is drawn over the ground a second time does not come out at quite the same depth on a real 3DS, though it does in
+// the emulator. So it is moved a little towards the eye, and has to be in front instead of at the same place.
+#define SHADOW_BIAS 0.03f // tiles, at the furthest there is, and less nearer by
+#define BOTTOM_BIAS 0.01f // more than this shows over the shore
+static float layDepth; // of the matrix, as it was
+static bool layExact = false; // for comparisons in the self-test: as it was before
+static float layShake = 0;    // and what the 3DS does to the depth, more or less
+
+static void layBegin(float bias) {
 	C3D_BindProgram(&layProgram);
-	C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, uLoc_mvp, 4); // sends the matrix again
+	C3D_FVec* row = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, uLoc_mvp, 4) + 2; // sends the matrix again
+	layDepth = row->w;
+	if (bias > 0) {
+		if (!layExact) row->w += depthFalls * bias / SKY_FAR;
+		row->w += layShake;
+		C3D_DepthTest(true, layExact ? GPU_EQUAL : GPU_GREATER, GPU_WRITE_COLOR);
+	}
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, uLoc_wash, 0, 0, 0, 0);
 }
 
+// Only the parts of a square that were drawn, since nothing else would keep these from showing where there is no ground.
+static void layGround(u32 seen, const u16* indices, const u16* ends) {
+	for (int cell = 0; cell < 16; cell++) {
+		if (!(seen >> cell & 1)) continue;
+		u32 from = cell ? ends[cell - 1] : 0;
+		while (cell < 15 && (seen >> (cell + 1) & 1)) cell++;
+		if (ends[cell] <= from) continue;
+		C3D_DrawElements(GPU_TRIANGLES, (int)(ends[cell] - from), C3D_UNSIGNED_SHORT, indices + from);
+		drawCalls++;
+	}
+}
+
 static void layEnd(void) {
+	C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, uLoc_mvp, 4)[2].w = layDepth;
 	C3D_BindProgram(&gameProgram);
 	worldAgain();
 	C3D_TexBind(0, NULL);
@@ -357,13 +388,11 @@ static void layEnd(void) {
 	C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
 }
 
-// The ground is drawn once more, darker where the picture says so. Only what is seen of it is at the same depth,
-// and nothing is where it was too far away to be drawn.
+// The ground is drawn once more, darker where the picture says so.
 static void drawShadows(void) {
 	shadowsDrawn = 0;
 	if (!shadowsReady || shadowsOff || !prefs[PREF_SCENERY_SHADOWS] || !mapDetail.shadows) return;
-	layBegin();
-	C3D_DepthTest(true, GPU_EQUAL, GPU_WRITE_COLOR);
+	layBegin(SHADOW_BIAS);
 	C3D_TexEnv* env = C3D_GetTexEnv(0);
 	C3D_TexEnvInit(env);
 	C3D_TexEnvSrc(env, C3D_RGB, GPU_CONSTANT, 0, 0);
@@ -375,14 +404,13 @@ static void drawShadows(void) {
 		const Chunk* c = &chunks[i];
 		const MeshChunk* m = &mesh.chunks[i];
 		int slot = shadowSquares[m->sector].slot;
-		if (!c->seen || slot < 0 || !m->groundCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!c->seen || slot < 0 || !m->groundCount || commandsUsed() > CMDBUF_LIMIT) continue;
 		C3D_TexBind(0, &shadowTextures[slot]);
 		C3D_FVUnifSet(GPU_VERTEX_SHADER, uLoc_place, 1.0f / 1024.0f, 1.0f / 1024.0f, -(float)(m->sector % MESH_SECTOR_GRID), -(float)(m->sector / MESH_SECTOR_GRID));
 		C3D_BufInfo* buf = C3D_GetBufInfo();
 		BufInfo_Init(buf);
 		BufInfo_Add(buf, m->vertices, VERT_SIZE, 2, 0x10);
-		C3D_DrawElements(GPU_TRIANGLES, (int)m->groundCount, C3D_UNSIGNED_SHORT, m->ground);
-		drawCalls++;
+		layGround(c->seen, m->ground, m->groundEnds);
 		shadowsDrawn++;
 	}
 	layEnd();
@@ -419,11 +447,10 @@ static void drawBottom(void) {
 	bool begun = false;
 	for (u32 i = 0; i < chunkCount; i++) {
 		const MeshChunk* m = &mesh.chunks[i];
-		if (!chunks[i].seen || !m->washCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!chunks[i].seen || !m->washCount || commandsUsed() > CMDBUF_LIMIT) continue;
 		if (!begun) {
 			begun = true;
-			layBegin();
-			C3D_DepthTest(true, GPU_EQUAL, GPU_WRITE_COLOR);
+			layBegin(BOTTOM_BIAS);
 			rippleStage();
 			// The blending takes the colour away with the water's share, and the light should be taken away with the rest.
 			C3D_TexEnv* env = C3D_GetTexEnv(1);
@@ -447,8 +474,7 @@ static void drawBottom(void) {
 		C3D_BufInfo* buf = C3D_GetBufInfo();
 		BufInfo_Init(buf);
 		BufInfo_Add(buf, m->vertices, VERT_SIZE, 2, 0x10);
-		C3D_DrawElements(GPU_TRIANGLES, (int)m->washCount, C3D_UNSIGNED_SHORT, m->wash);
-		drawCalls++;
+		layGround(chunks[i].seen, m->wash, m->washEnds);
 	}
 	if (begun) layEnd();
 }
@@ -462,10 +488,10 @@ static void drawWater(void) {
 	int textureHere = -1;
 	for (u32 i = 0; i < chunkCount; i++) {
 		const Chunk* c = &chunks[i];
-		if (!c->seen || !c->runCount || c->runs[c->runCount - 1].texture < MESH_WATER || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!c->seen || !c->runCount || c->runs[c->runCount - 1].texture < MESH_WATER || commandsUsed() > CMDBUF_LIMIT) continue;
 		if (!begun) {
 			begun = true;
-			layBegin();
+			layBegin(0);
 			C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 			rippleStage();
 			C3D_TexEnv* env = C3D_GetTexEnv(1);
@@ -483,7 +509,7 @@ static void drawWater(void) {
 		drawRun.bound = false;
 		for (u32 r = 0; r < c->runCount; r++) {
 			const MeshRun* run = &c->runs[r];
-			if (run->texture < MESH_WATER || !(c->seen >> run->cell & 1)) continue;
+			if (run->texture < MESH_WATER || !(c->seen >> run->cell & 1) || (c->out[run->cell] >> run->part & 1)) continue;
 			if (run->texture != textureHere) {
 				drawRunEnd();
 				textureHere = run->texture;
@@ -553,7 +579,7 @@ static void discVertex(u8** at, const s16* p, u32 colour) {
 // ShadowModelList.getOrCreateShadow, for someone on the ground.
 static void drawDisc(const NetNpc* n, const NpcDef* d, int size, float limit) {
 	const NpcModel* m = n->hasModel ? findNpcModel(n->modelKey) : NULL;
-	if (!m || !n->placed || n->crowded || (d && d->noShadow) || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) return;
+	if (!m || !n->placed || n->crowded || (d && d->noShadow) || commandsUsed() > CMDBUF_LIMIT) return;
 	float px = n->viewX - targetX, pz = -n->viewY - targetZ;
 	if (sqrtf(px * px + pz * pz) > limit) return;
 	float middle = standHeight(net.plane, n->viewX, n->viewY);
@@ -605,7 +631,6 @@ static void drawDisc(const NetNpc* n, const NpcDef* d, int size, float limit) {
 	for (int k = 0; k < DISC_RINGS; k++)
 		for (int edge = k ? 0 : 1; edge < 2; edge++)
 			for (int i = 0; i < segments; i++) discVertex(&out, at[1 + (k - 1 + edge) * segments + i], colours[k]);
-	GSPGPU_FlushDataCache(start, (u32)(out - start));
 	discUsed += count;
 	C3D_BufInfo* buf = C3D_GetBufInfo();
 	BufInfo_Init(buf);

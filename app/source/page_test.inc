@@ -529,7 +529,7 @@ static bool mapIconsTest(void) {
 	mapShot("back");
 	bool down = minimapFloor == 0 && mapSymbolsShown >= 5;
 	fprintf(testOut, "mapicons upstairs=%d back=%d rebuilds=%ld builds=%ld\n", up, down, net.rebuilds - rebuilds, mapSwaps + mapPauses - swaps);
-	overCommand("tele 3213 3428 0", 7000);
+	overCommand("tele 3213 3428 0", 12000); // the next map is not begun right after a loading pause
 	mapShot("varrock");
 	bool there = mapSymbolsShown >= 5;
 	// Over the edge of an area on foot, while the old map is still shown with its offset.
@@ -538,7 +538,8 @@ static bool mapIconsTest(void) {
 	mapShot("moving");
 	int before = mapSymbolsShown;
 	bool kept = shifted && before > 0;
-	gameFrames(12000);
+	for (int t = 0; t < 300 && mapThread; t++) gameFrames(100);
+	gameFrames(1000);
 	kept = kept && mapThread == NULL && mapShiftX == 0;
 	mapShot("moved");
 	kept = kept && mapSymbolsShown == before && meshCorrupt == 0;

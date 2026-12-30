@@ -12,8 +12,9 @@ static bool settingsAsWindows = false; // for the self-test, which tries the ori
 #define SETTING_ROW_H 39
 #define SETTING_LABEL_W 92
 #define SETTING_BUTTON_H 32
-#define GRAPHICS_ROW_H 22 // which has more of them
-#define GRAPHICS_BUTTON_H 20
+#define GRAPHICS_ROW_H 20 // which has more of them
+#define GRAPHICS_BUTTON_H 18
+#define GRAPHICS_FPS_ROW 9
 #define HOUSE_BUILDING_VARP 261
 #define HOUSE_ROOMS_VARP 262
 
@@ -32,6 +33,7 @@ static const SettingRow GRAPHICS_ROWS[] = {
 	{"Water", {"Plain", "See-through"}},
 	{"Lamps", {"Off", "Steady", "Flicker"}},
 	{"Thick fog", {"Off", "On"}},
+	{"FPS limit", {"Off", "Custom"}}, // which says the number once there is one
 };
 static const SettingRow AUDIO_ROWS[] = {
 	{"Music", {"Off", "1", "2", "3", "4"}},
@@ -46,7 +48,7 @@ static const SettingRow HOUSE_ROWS[] = {
 };
 
 static const SettingRow* settingRows(int* count) {
-	if (pageKind == PAGE_GRAPHICS) return *count = 9, GRAPHICS_ROWS;
+	if (pageKind == PAGE_GRAPHICS) return *count = 10, GRAPHICS_ROWS;
 	if (pageKind == PAGE_AUDIO) return *count = 4, AUDIO_ROWS;
 	return *count = 3, HOUSE_ROWS;
 }
@@ -69,6 +71,7 @@ static int settingValue(int row) {
 		if (row == 6) return prefs[PREF_WATER];
 		if (row == 7) return !prefs[PREF_LAMPS] ? 0 : prefs[PREF_FLICKER] ? 2 : 1;
 		if (row == 8) return prefs[PREF_FOG];
+		if (row == GRAPHICS_FPS_ROW) return prefs[PREF_FPS] != 0;
 		return row == 0 ? prefs[PREF_BRIGHTNESS] - 1 : row == 2 ? prefs[PREF_LEVELS] : row == 3 ? prefs[PREF_ROOFS] : modeIndex == 0;
 	}
 	if (pageKind == PAGE_AUDIO) {
@@ -78,6 +81,14 @@ static int settingValue(int row) {
 		return volume > 0 && level == 0 ? 1 : level;
 	}
 	return row == 0 ? net.varps[HOUSE_BUILDING_VARP] != 0 : -1;
+}
+
+// Any whole number the screens can show. 0 is the same as Off.
+static void fpsChoose(int choice) {
+	int fps = choice ? askNumber("Most FPS, 10 to 60", 2) : 0;
+	if (fps < 0) return;
+	prefs[PREF_FPS] = fps == 0 ? 0 : fps < FPS_LEAST ? FPS_LEAST : fps > FPS_MOST ? FPS_MOST : fps;
+	prefsSave();
 }
 
 static void settingChoose(int row, int choice) {
@@ -99,6 +110,7 @@ static void settingChoose(int row, int choice) {
 			prefsScript(PREF_FLICKER, choice == 2);
 		}
 		else if (row == 8) prefsScript(PREF_FOG, choice);
+		else if (row == GRAPHICS_FPS_ROW) fpsChoose(choice);
 		else prefsScript(row == 2 ? PREF_LEVELS : row == 3 ? PREF_ROOFS : PREF_DECOR, choice);
 	} else if (pageKind == PAGE_AUDIO) {
 		if (row == 3) audioScript(CS2_SOUND_STEREO, choice, 0, 0);
@@ -142,7 +154,13 @@ static void drawSettings(u8* fb, int width) {
 		for (int k = 0; k < choices; k++) {
 			int x, y, w;
 			settingPlace(i, k, choices, width, &x, &y, &w);
-			drawBoxButton(fb, width, x, y, w, settingButtonH(), rows[i].choices[k], k == value);
+			const char* label = rows[i].choices[k];
+			char fps[12];
+			if (pageKind == PAGE_GRAPHICS && i == GRAPHICS_FPS_ROW && k == 1 && prefs[PREF_FPS]) {
+				snprintf(fps, sizeof(fps), "%d FPS", prefs[PREF_FPS]);
+				label = fps;
+			}
+			drawBoxButton(fb, width, x, y, w, settingButtonH(), label, k == value);
 		}
 	}
 	if (pageKind != PAGE_HOUSE) return;

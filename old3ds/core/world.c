@@ -67,6 +67,8 @@ void world_close(World* w) {
 }
 
 static void place(void* context, const LocPlacement* p) {
+	const Scene* s = context;
+	if (s->cancel && *s->cancel) return; // the rest is not wanted
 	scene_add_loc(context, p);
 }
 
@@ -297,7 +299,7 @@ static void read_sunk(World* w, Scene* scene, int zoneX, int zoneY, const int32_
 	free(heights);
 }
 
-static void build_regions(World* w, Scene* scene, int zoneX, int zoneY, const int32_t (*keys)[4], int keyCount, WorldClock clock, long* groundDone) {
+static int build_regions(World* w, Scene* scene, int zoneX, int zoneY, const int32_t (*keys)[4], int keyCount, WorldClock clock, long* groundDone) {
 	int originX = (zoneX - 6) * 8, originY = (zoneY - 6) * 8;
 	int minRX = (zoneX - 6) / 8, maxRX = (zoneX + 6) / 8, minRY = (zoneY - 6) / 8, maxRY = (zoneY + 6) / 8;
 	for (int rx = minRX; rx <= maxRX; rx++) {
@@ -330,11 +332,13 @@ static void build_regions(World* w, Scene* scene, int zoneX, int zoneY, const in
 			int group = region_blacklisted(zoneX, zoneY, rx, ry) ? -1 : js5_find_group(&w->cache.index[5], name);
 			const int32_t* key = keys && index < keyCount ? keys[index] : file_key(w, region);
 			Js5Buffer file;
-			if (group < 0 || js5_read_group(&w->cache, 5, (uint32_t)group, key, &file) != 0) continue;
+			if (group < 0) continue;
+			if (js5_read_group(&w->cache, 5, (uint32_t)group, key, &file) != 0) continue;
 			loc_read_placements(file.data, file.size, rx * 64 - originX, ry * 64 - originY, place, scene);
 			free(file.data);
 		}
 	}
+	return 0;
 }
 
 int world_build_more(World* w, Scene* scene, const PlacedList* placed, int zoneX, int zoneY, const int32_t (*pieces)[WORLD_ZONES][WORLD_ZONES], WorldClock clock, WorldTiming* timing) {
@@ -384,7 +388,7 @@ int world_build_zone(World* w, Scene* scene, int zoneX, int zoneY, const int32_t
 	if (scene->terrain.lights) lights_init(scene->terrain.lights);
 	int rc = 0;
 	if (pieces) rc = world_read_pieces(w, scene, pieces, keys, keyCount, clock, &t1);
-	else build_regions(w, scene, zoneX, zoneY, keys, keyCount, clock, &t1);
+	else rc = build_regions(w, scene, zoneX, zoneY, keys, keyCount, clock, &t1);
 	long t2 = now(clock);
 	if (w->cancel) return WORLD_CANCELLED;
 	if (rc != 0) return rc;

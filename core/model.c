@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+__thread int model_short = 0;
+
 static char* copy_text(const char* s) {
 	size_t n = strlen(s) + 1;
 	char* c = malloc(n);
@@ -41,9 +43,9 @@ static int alloc_core(RawModel* m, int vertices, int triangles, int textured) {
 	m->vx = calloc((size_t)vertices + 1, 4);
 	m->vy = calloc((size_t)vertices + 1, 4);
 	m->vz = calloc((size_t)vertices + 1, 4);
-	m->ta = calloc((size_t)triangles + 1, 4);
-	m->tb = calloc((size_t)triangles + 1, 4);
-	m->tc = calloc((size_t)triangles + 1, 4);
+	m->ta = calloc((size_t)triangles + 1, 2);
+	m->tb = calloc((size_t)triangles + 1, 2);
+	m->tc = calloc((size_t)triangles + 1, 2);
 	m->colors = calloc((size_t)triangles + 1, 2);
 	return m->vx && m->vy && m->vz && m->ta && m->tb && m->tc && m->colors ? 0 : -1;
 }
@@ -88,9 +90,9 @@ static void read_faces(RawModel* m, Buf* indices, Buf* types) {
 		} else {
 			continue;
 		}
-		m->ta[t] = a;
-		m->tb[t] = b;
-		m->tc[t] = c;
+		m->ta[t] = (uint16_t)a;
+		m->tb[t] = (uint16_t)b;
+		m->tc[t] = (uint16_t)c;
 	}
 }
 
@@ -156,6 +158,12 @@ static int decode_new(RawModel* m, const uint8_t* src, size_t size) {
 		m->faceP = calloc((size_t)textured, 2);
 		m->faceM = calloc((size_t)textured, 2);
 		m->faceN = calloc((size_t)textured, 2);
+	}
+
+	if ((hasVertexBones == 1 && !m->vertexBones) || (hasInfo && !m->info) || (priority == 255 && !m->priorities) || (hasAlpha == 1 && !m->alpha) || (hasTriangleBones == 1 && !m->triangleBones) ||
+		(hasTextures == 1 && (!m->textures || (textured > 0 && !m->textureIndex))) || (textured > 0 && (!m->faceP || !m->faceM || !m->faceN))) {
+		free(types);
+		return -1;
 	}
 
 	Buf flags = {src, size, (size_t)textured}, dx = {src, size, dxOff}, dy = {src, size, dyOff}, dz = {src, size, dzOff}, bones = {src, size, vertBoneOff};
@@ -238,6 +246,10 @@ static int decode_old(RawModel* m, const uint8_t* src, size_t size) {
 	if (hasAlpha == 1) m->alpha = calloc((size_t)triangles + 1, 1);
 	if (hasTriangleBones == 1) m->triangleBones = calloc((size_t)triangles + 1, 4);
 
+	if (textured > 0) m->textureTypes = calloc((size_t)textured, 1);
+	if ((hasVertexBones == 1 && !m->vertexBones) || (hasInfo == 1 && (!m->info || !m->textureIndex || !m->textures)) || (hasPriorities == 255 && !m->priorities) || (hasAlpha == 1 && !m->alpha) ||
+		(hasTriangleBones == 1 && !m->triangleBones) || (textured > 0 && (!m->faceP || !m->faceM || !m->faceN || !m->textureTypes))) return -1;
+
 	Buf flags = {src, size, 0}, dx = {src, size, dxOff}, dy = {src, size, dyOff}, dz = {src, size, dzOff}, bones = {src, size, vertBoneOff};
 	read_vertices(m, &flags, &dx, &dy, &dz, &bones);
 
@@ -269,7 +281,6 @@ static int decode_old(RawModel* m, const uint8_t* src, size_t size) {
 	}
 	Buf indices = {src, size, indexOff}, faceTypes = {src, size, typeOff};
 	read_faces(m, &indices, &faceTypes);
-	if (textured > 0) m->textureTypes = calloc((size_t)textured, 1);
 	Buf pmn = {src, size, pmnOff};
 	for (int t = 0; t < textured; t++) {
 		m->faceP[t] = (int16_t)g2(&pmn);
@@ -303,8 +314,12 @@ static int decode_old(RawModel* m, const uint8_t* src, size_t size) {
 int model_decode(RawModel* m, const uint8_t* src, size_t size) {
 	memset(m, 0, sizeof(*m));
 	if (size < 18) return -2;
-	if (src[size - 1] == 0xFF && src[size - 2] == 0xFF) return size < 23 ? -2 : decode_new(m, src, size);
-	return decode_old(m, src, size);
+	int isNew = src[size - 1] == 0xFF && src[size - 2] == 0xFF;
+	if (isNew && size < 23) return -2;
+	if ((isNew ? decode_new(m, src, size) : decode_old(m, src, size)) == 0) return 0;
+	model_free(m);
+	model_short = 1;
+	return -1;
 }
 
 void model_free(RawModel* m) {
@@ -364,7 +379,15 @@ void loc_decode(LocDef* d, int id, const uint8_t* src, size_t size) {
 				if (!d->models) {
 					d->modelCount = count;
 					d->models = malloc(sizeof(int32_t) * (size_t)count);
+					if (!d->models) {
+						model_short = 1;
+						return;
+					}
 					d->shapes = malloc(sizeof(int32_t) * (size_t)count);
+					if (!d->shapes) {
+						model_short = 1;
+						return;
+					}
 					for (int i = 0; i < count; i++) {
 						d->models[i] = g2(&b);
 						d->shapes[i] = g1(&b);
@@ -383,6 +406,10 @@ void loc_decode(LocDef* d, int id, const uint8_t* src, size_t size) {
 				if (!d->models) {
 					d->modelCount = count;
 					d->models = malloc(sizeof(int32_t) * (size_t)count);
+					if (!d->models) {
+						model_short = 1;
+						return;
+					}
 					free(d->shapes);
 					d->shapes = NULL;
 					for (int i = 0; i < count; i++) d->models[i] = g2(&b);
@@ -423,7 +450,15 @@ void loc_decode(LocDef* d, int id, const uint8_t* src, size_t size) {
 			free(d->recolD);
 			d->recolCount = count;
 			d->recolS = malloc(2 * (size_t)(count + 1));
+			if (!d->recolS) {
+				model_short = 1;
+				return;
+			}
 			d->recolD = malloc(2 * (size_t)(count + 1));
+			if (!d->recolD) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) {
 				d->recolS[i] = (int16_t)g2(&b);
 				d->recolD[i] = (int16_t)g2(&b);
@@ -434,7 +469,15 @@ void loc_decode(LocDef* d, int id, const uint8_t* src, size_t size) {
 			free(d->retexD);
 			d->retexCount = count;
 			d->retexS = malloc(2 * (size_t)(count + 1));
+			if (!d->retexS) {
+				model_short = 1;
+				return;
+			}
 			d->retexD = malloc(2 * (size_t)(count + 1));
+			if (!d->retexD) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) {
 				d->retexS[i] = (int16_t)g2(&b);
 				d->retexD[i] = (int16_t)g2(&b);
@@ -444,6 +487,10 @@ void loc_decode(LocDef* d, int id, const uint8_t* src, size_t size) {
 			free(d->recolPalette);
 			d->recolPaletteCount = count;
 			d->recolPalette = malloc((size_t)count + 1);
+			if (!d->recolPalette) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) d->recolPalette[i] = (int8_t)g1b(&b);
 		} else if (op == 60) d->mapfunction = g2(&b);
 		else if (op == 62) d->mirror = 1;
@@ -472,6 +519,10 @@ void loc_decode(LocDef* d, int id, const uint8_t* src, size_t size) {
 			free(d->multiLocs);
 			d->multiLocCount = len + 2;
 			d->multiLocs = malloc(sizeof(int32_t) * (size_t)(len + 2));
+			if (!d->multiLocs) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i <= len; i++) {
 				d->multiLocs[i] = g2(&b);
 				if (d->multiLocs[i] == 65535) d->multiLocs[i] = -1;
@@ -547,7 +598,12 @@ static void read_swaps(Buf* b, int* count, int16_t** from, int16_t** to) {
 	*count = n;
 	*from = malloc(2 * (size_t)(n + 1));
 	*to = malloc(2 * (size_t)(n + 1));
-	for (int i = 0; i < n; i++) {
+	if (!*from || !*to) {
+		*count = 0;
+		b->pos += (size_t)n * 4;
+		model_short = 1;
+	}
+	for (int i = 0; i < *count; i++) {
 		(*from)[i] = (int16_t)g2(b);
 		(*to)[i] = (int16_t)g2(b);
 	}
@@ -565,6 +621,10 @@ void idk_decode(IdkDef* d, const uint8_t* src, size_t size) {
 			int count = g1(&b);
 			d->modelCount = count;
 			d->models = malloc(sizeof(int32_t) * (size_t)(count + 1));
+			if (!d->models) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) d->models[i] = g2(&b);
 		} else if (op == 40) read_swaps(&b, &d->recolCount, &d->recolS, &d->recolD);
 		else if (op == 41) read_swaps(&b, &d->retexCount, &d->retexS, &d->retexD);
@@ -573,6 +633,29 @@ void idk_decode(IdkDef* d, const uint8_t* src, size_t size) {
 			if (op < 65) d->heads[op - 60] = head;
 		}
 	}
+}
+
+void idk_free(IdkDef* d) {
+	free(d->models);
+	free(d->recolS);
+	free(d->recolD);
+	free(d->retexS);
+	free(d->retexD);
+}
+
+void npc_free(NpcDef* d) {
+	free(d->name);
+	for (int i = 0; i < 5; i++) free(d->ops[i]);
+	free(d->models);
+	free(d->headModels);
+	free(d->recolS);
+	free(d->recolD);
+	free(d->retexS);
+	free(d->retexD);
+	free(d->recolPalette);
+	free(d->multiNpcs);
+	free(d->offsets);
+	free(d->hasOffset);
 }
 
 void obj_free(ObjDef* d) {
@@ -749,6 +832,10 @@ void npc_decode(NpcDef* d, int id, const uint8_t* src, size_t size) {
 			int count = g1(&b);
 			d->modelCount = count;
 			d->models = malloc(sizeof(int32_t) * (size_t)(count + 1));
+			if (!d->models) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) {
 				d->models[i] = g2(&b);
 				if (d->models[i] == 65535) d->models[i] = -1;
@@ -766,7 +853,15 @@ void npc_decode(NpcDef* d, int id, const uint8_t* src, size_t size) {
 			int count = g1(&b);
 			d->recolCount = count;
 			d->recolS = malloc(2 * (size_t)(count + 1));
+			if (!d->recolS) {
+				model_short = 1;
+				return;
+			}
 			d->recolD = malloc(2 * (size_t)(count + 1));
+			if (!d->recolD) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) {
 				d->recolS[i] = (int16_t)g2(&b);
 				d->recolD[i] = (int16_t)g2(&b);
@@ -775,7 +870,15 @@ void npc_decode(NpcDef* d, int id, const uint8_t* src, size_t size) {
 			int count = g1(&b);
 			d->retexCount = count;
 			d->retexS = malloc(2 * (size_t)(count + 1));
+			if (!d->retexS) {
+				model_short = 1;
+				return;
+			}
 			d->retexD = malloc(2 * (size_t)(count + 1));
+			if (!d->retexD) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) {
 				d->retexS[i] = (int16_t)g2(&b);
 				d->retexD[i] = (int16_t)g2(&b);
@@ -784,11 +887,19 @@ void npc_decode(NpcDef* d, int id, const uint8_t* src, size_t size) {
 			int count = g1(&b);
 			d->recolPaletteCount = count;
 			d->recolPalette = malloc((size_t)count + 1);
+			if (!d->recolPalette) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) d->recolPalette[i] = (int8_t)g1b(&b);
 		} else if (op == 60) {
 			int count = g1(&b);
 			free(d->headModels);
 			d->headModels = malloc(sizeof(int32_t) * (size_t)(count + 1));
+			if (!d->headModels) {
+				model_short = 1;
+				return;
+			}
 			d->headModelCount = count;
 			for (int i = 0; i < count; i++) d->headModels[i] = g2(&b);
 		} else if (op == 93) d->offMap = 1;
@@ -816,6 +927,10 @@ void npc_decode(NpcDef* d, int id, const uint8_t* src, size_t size) {
 			int count = g1(&b);
 			d->multiCount = count + 2;
 			d->multiNpcs = malloc(sizeof(int32_t) * (size_t)(count + 2));
+			if (!d->multiNpcs) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i <= count; i++) {
 				d->multiNpcs[i] = g2(&b);
 				if (d->multiNpcs[i] == 65535) d->multiNpcs[i] = -1;
@@ -836,6 +951,10 @@ void npc_decode(NpcDef* d, int id, const uint8_t* src, size_t size) {
 			int count = g1(&b);
 			d->offsets = calloc((size_t)(d->modelCount + 1) * 3, sizeof(int32_t));
 			d->hasOffset = calloc((size_t)d->modelCount + 1, 1);
+			if (!d->offsets || !d->hasOffset) {
+				model_short = 1;
+				return;
+			}
 			for (int i = 0; i < count; i++) {
 				int j = g1(&b);
 				int x = g1b(&b), y = g1b(&b), z = g1b(&b);

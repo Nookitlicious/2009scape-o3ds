@@ -1985,11 +1985,103 @@ static bool diaryFocusTest(void) {
 	return swapped && opened == 6 && back;
 }
 
+// What the tab behind a page answers to, counted over the whole panel. While a page covers it, that must be nothing.
+static int tabSpotsFound(int tab, int width) {
+	int before = panelTab, found = 0;
+	panelTab = tab;
+	for (int y = 0; y < SCREEN_H; y += 4)
+		for (int x = 0; x < width; x += 4)
+			if (bagSlotAt(x, y, width) >= 0 || wornSlotAt(x, y, width) >= 0 || statsPlaceAt(x, y, width) >= 0 || combatButtonAt(x, y, width) >= 0 || summonButtonAt(x, y, width) >= 0) found++;
+	panelTab = before;
+	return found;
+}
+
+static int tabSpotsAll(int width, int* tabs) {
+	static const int TABS[] = {TAB_BAG, TAB_WORN, TAB_STATS, TAB_COMBAT};
+	int all = 0;
+	*tabs = 0;
+	for (int i = 0; i < 4; i++) {
+		int found = tabSpotsFound(TABS[i], width);
+		all += found;
+		if (found) (*tabs)++;
+	}
+	return all;
+}
+
+// A slot of the page lying over a filled slot of the bag tab, which is where a press could go through.
+static int pageSlotOverBag(int item, int width) {
+	const NetInv* inv = pageInventory();
+	for (int i = 0; inv && i < inv->count; i++) {
+		int px, py;
+		if (inv->items[i] != item) continue;
+		pageCell(i, width, &px, &py);
+		px += 20;
+		py += 18;
+		for (int slot = 0; slot < BAG_SLOTS; slot++) {
+			int x, y;
+			bagCell(slot, width, &x, &y);
+			if (bagItemAt(slot) >= 0 && px >= x && py >= y && px < x + BAG_CELL_W && py < y + BAG_CELL_H) return i;
+		}
+	}
+	return -1;
+}
+
+static void cursorPress(u32 key, int x, int y) {
+	cursorX = (float)x;
+	cursorY = (float)y;
+	handleInput(key, key, NO_TOUCH, NO_PAD);
+	frameTick(16.7, testScene);
+	handleInput(0, 0, NO_TOUCH, NO_PAD);
+	frameTick(16.7, testScene);
+}
+
+// Sells with the bag tab behind the shop, by stylus or by cursor: the first option by a press, then one from the menu.
+static bool shopOverBagTest(bool cursor) {
+	const int LOGS = 1511, width = cursor ? 400 : 320;
+	pageScroll = 0;
+	int slot = pageSlotOverBag(LOGS, width), x, y;
+	if (slot < 0) {
+		fprintf(testOut, "shop over bag cursor=%d: no slot\n", cursor);
+		return false;
+	}
+	pageCell(slot, width, &x, &y);
+	x += 20;
+	y += 18;
+	long sent = net.buttonsSent, messages = net.messages;
+	if (cursor) cursorPress(KEY_A, x, y);
+	else tap(x, y);
+	gameFrames(1000);
+	bool valued = net.buttonsSent == sent + 1 && net.messages > messages && strstr(net.lastMessage, "shop will buy");
+	fprintf(testOut, "shop over bag cursor=%d slot=%d valued=%d last='%.60s'\n", cursor, slot, valued, net.lastMessage);
+	if (menuOpen) closeMenu();
+	cancelUse();
+	if (cursor) cursorPress(KEY_Y, x, y);
+	else holdFor(x, y, BAG_HOLD_MS + 300, 0);
+	gameFrames(200);
+	int logs = bagCount(LOGS), coins = bagCount(995), pick = -1;
+	bool page = menuOpen && menuEntries[0].kind == ENTRY_PAGE;
+	for (int i = 0; menuOpen && i < menuCount; i++) if (strncmp(menuEntries[i].label, "Sell 1 ", 7) == 0) pick = i;
+	fprintf(testOut, "shop over bag cursor=%d menu=%d page=%d first='%s'\n", cursor, menuOpen, page, menuOpen ? menuEntries[0].label : "");
+	panelDirty = true;
+	gameFrames(1200);
+	capture(cursor ? GFX_TOP : GFX_BOTTOM, cursor ? AUTOTEST_DIR "autotest_shop_over_wide.bmp" : AUTOTEST_DIR "autotest_shop_over.bmp");
+	if (pick >= 0) tapMenuRow(pick);
+	else if (menuOpen) closeMenu();
+	gameFrames(1500);
+	bool sold = pick >= 0 && bagCount(LOGS) == logs - 1 && bagCount(995) > coins;
+	fprintf(testOut, "shop over bag cursor=%d sold=%d logs=%d->%d coins=%d->%d\n", cursor, sold, logs, bagCount(LOGS), coins, bagCount(995));
+	return valued && page && sold;
+}
+
 // Trades with a shopkeeper: value, buy and sell, each a single press.
 static bool shopFocusTest(void) {
 	net_command(&net, "tele 3212 3246 0");
 	gameFrames(9000);
+	net_command(&net, "empty");
+	gameFrames(800);
 	net_command(&net, "item 995 2000");
+	gameFrames(1000);
+	net_command(&net, "item 1511 20");
 	gameFrames(1000);
 	int option = -1, index = -1;
 	for (int i = 0; i < net.npcCount && index < 0; i++) {
@@ -2031,9 +2123,26 @@ static bool shopFocusTest(void) {
 	gameFrames(1500);
 	sold = sold && bagCount(item) == before;
 	fprintf(testOut, "shop sold=%d coins_now=%d last='%.60s'\n", sold, bagCount(995), net.lastMessage);
+	int tab = panelTab, tabs, tabsAfter;
+	panelTab = TAB_BAG;
+	panelDirty = true;
+	bool stylus = shopOverBagTest(false);
+	handleInput(KEY_SELECT, KEY_SELECT, NO_TOUCH, NO_PAD);
+	gameFrames(500);
+	bool cursor = shopOverBagTest(true);
+	handleInput(KEY_SELECT, KEY_SELECT, NO_TOUCH, NO_PAD);
+	gameFrames(500);
+	int covered = tabSpotsAll(320, &tabs) + tabSpotsAll(400, &tabs);
 	tap(320 - 20, 8);
 	for (int t = 0; t < 30 && pageActive(); t++) gameFrames(100);
-	return valued && bought && sold && !pageActive();
+	bool closed = !pageActive();
+	int open = tabSpotsAll(320, &tabsAfter);
+	tapSlot(findInBag(1511)); // with the shop gone the tab must answer again
+	bool bagBack = usingSlot >= 0 || menuOpen;
+	cancelUse();
+	panelTab = tab;
+	fprintf(testOut, "shop over tabs stylus=%d cursor=%d covered_spots=%d open_spots=%d open_tabs=%d bag_back=%d\n", stylus, cursor, covered, open, tabsAfter, bagBack);
+	return valued && bought && sold && closed && stylus && cursor && covered == 0 && tabsAfter >= 3 && bagBack; // the fighting tab has nothing to press until it is first shown
 }
 
 // Starts a fight and waits for a splat to land, then checks it goes away on time.
@@ -3164,7 +3273,8 @@ static bool crossTo(int x, int y, const char* name, int walkX) {
 	static KnownObject before[8000], during[8000], after[8000];
 	char command[40], path[96];
 	long swaps = mapSwaps, pauses = mapPauses, noRoom = mapNoRoom, rebuilds = net.rebuilds;
-	int beforeCount = rememberObjects(before, 8000, 6, false);
+	while (settling) gameFrames(20); // the next map is not begun before that
+	int beforeCount = rememberObjects(before, 8000, 6, true);
 	snprintf(command, sizeof(command), "tele %d %d 0", x, y);
 	net_command(&net, command);
 	for (int t = 0; t < 5000 && net.rebuilds == rebuilds; t += 20) gameFrames(20);
@@ -3688,9 +3798,13 @@ static bool reconnectFocusTest(void) {
 	bool all = true;
 	for (int round = 0; round < 2; round++) {
 		int x = net_world_x(&net), y = net_world_y(&net);
+		int tries = 0;
 		if (round == 0) shutdown(net.sock, SHUT_RDWR);
-		else net.lastHeardMs = nowMs() - NET_SILENCE_MS; // as if nothing had come for that long
-		for (int t = 0; t < 100 && online; t++) frameTick(16.7, testScene);
+		for (int t = 0; t < 100 && online; t++) {
+			if (round) net.lastHeardMs = nowMs() - NET_SILENCE_MS; // as if nothing had come for that long. A message that is already here undoes it
+			frameTick(16.7, testScene);
+			tries++;
+		}
 		bool noticed = !online && net.dropped && !net.loggedOut;
 		char why[64];
 		snprintf(why, sizeof(why), "%.60s", net.error);
@@ -3703,6 +3817,7 @@ static bool reconnectFocusTest(void) {
 		for (int i = 0; i < BAG_SLOTS; i++) if (bagItemAt(i) >= 0) items++;
 		bool same = online && !net.inLobby && abs(net_world_x(&net) - x) < 3 && abs(net_world_y(&net) - y) < 3;
 		bool secret = password[0] == 0;
+		fprintf(testOut, "reconnect tries=%d\n", tries);
 		fprintf(testOut, "reconnect round=%d noticed=%d why='%s' back=%d ms=%ld same_place=%d lobby=%d npcs=%d items=%d typed_password_gone=%d scene=%d\n", round, noticed, why, back, took, same, net.inLobby, net.npcCount, items, secret, *testScene);
 		all &= noticed && back && same && secret && *testScene;
 		if (!back) return false;
@@ -4516,6 +4631,8 @@ static bool effectsFocusTest(void) {
 #include "parity_test.inc"
 #include "five_test.inc"
 #include "crowd_test.inc"
+#include "ahead_test.inc"
+#include "anim_test.inc"
 #include "move_test.inc"
 #include "ten_test.inc"
 #include "gaps_test.inc"
@@ -4524,21 +4641,31 @@ static bool effectsFocusTest(void) {
 #include "shadow_test.inc"
 #include "typing_test.inc"
 #include "box_test.inc"
+#include "plugin_test.inc"
 #include "prospect_test.inc"
 #include "style_test.inc"
 #include "rules_test.inc"
 #include "look_test.inc"
 #include "light_test.inc"
 #include "hover_test.inc"
+#include "feedback_test.inc"
+#include "ground_test.inc"
+#include "watch_test.inc"
+
+static bool updateLogGood = false; // looked at before every test, so that "log" has nothing more to do
 #ifdef OLD3DS_TEST
 #include "old_test.inc"
 #endif
 
 static void runFocusTest(void) {
-	bool ok = false;
+	bindsAsNew = strncmp(testFocus, "old", 3) != 0;
+	bindsReset();
+	bool ok = strcmp(testFocus, "log") == 0 && updateLogGood;
 	static const char* const WINDOWS[] = {"parity", "soundopts", "equip", "top", "tour"};
 	for (int i = 0; i < 5; i++) if (strcmp(testFocus, WINDOWS[i]) == 0) settingsAsWindows = true;
 	if (strcmp(testFocus, "overlays") == 0) ok = overlaysTest();
+	if (strcmp(testFocus, "watch") == 0) ok = watchFocusTest();
+	if (strcmp(testFocus, "roam") == 0) ok = roamFocusTest();
 	if (strcmp(testFocus, "sound") == 0) ok = soundTest();
 	if (strcmp(testFocus, "parity") == 0) ok = parityTest();
 	if (strcmp(testFocus, "five") == 0) ok = fiveTest();
@@ -4548,9 +4675,26 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "gaps") == 0) ok = gapsTest();
 	if (strcmp(testFocus, "texture") == 0) ok = textureTest();
 	else if (strcmp(testFocus, "floor") == 0) ok = floorTest();
-	if (strcmp(testFocus, "shadow") == 0) ok = shadowTest();
+	else if (strcmp(testFocus, "pen") == 0) ok = penTest();
+	else if (strcmp(testFocus, "slabs") == 0) ok = slabTest();
+	if (strcmp(testFocus, "drill") == 0) ok = drillTest();
+	if (strcmp(testFocus, "circles") == 0) ok = circlesTest();
+	if (strcmp(testFocus, "shadow") == 0 || strcmp(testFocus, "walls") == 0) ok = shadowTest();
+	if (strcmp(testFocus, "fps") == 0) ok = fpsTest();
+	if (strcmp(testFocus, "speed") == 0) ok = speedTest();
+	if (strcmp(testFocus, "dragview") == 0) ok = turnTest();
 	if (strcmp(testFocus, "pad") == 0) ok = padTest();
 	if (strcmp(testFocus, "box") == 0) ok = boxTest();
+	if (strcmp(testFocus, "paws") == 0) ok = pawsTest();
+	if (strcmp(testFocus, "cancel") == 0) ok = cancelTest();
+	if (strcmp(testFocus, "tips") == 0) ok = tipsTest();
+	if (strcmp(testFocus, "mine") == 0) ok = mineTest();
+	if (strcmp(testFocus, "magic") == 0) ok = magicTabTest();
+	if (strcmp(testFocus, "bind") == 0) ok = bindTest();
+	if (strcmp(testFocus, "feedback") == 0) ok = feedbackTest();
+	if (strcmp(testFocus, "ground") == 0) ok = groundFocusTest();
+	if (strcmp(testFocus, "feedbacklive") == 0) ok = feedbackLiveTest();
+	if (strncmp(testFocus, "plug-", 5) == 0) ok = pluginTest(testFocus + 5);
 	if (strcmp(testFocus, "prospect") == 0) ok = prospectTest();
 	if (strcmp(testFocus, "style") == 0) ok = styleTest();
 	if (strcmp(testFocus, "rules") == 0) ok = rulesTest();
@@ -4647,6 +4791,8 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "oldlate") == 0) ok = oldTourTest(7, 14);
 #endif
 	if (strcmp(testFocus, "arrivals") == 0) ok = arrivalsFocusTest();
+	if (strcmp(testFocus, "ahead") == 0) ok = aheadFocusTest();
+	if (strcmp(testFocus, "anims") == 0) ok = animsFocusTest();
 	if (strcmp(testFocus, "cross") == 0) ok = crossFocusTest();
 	if (strcmp(testFocus, "private") == 0) ok = privateFocusTest();
 	if (strcmp(testFocus, "keys") == 0) ok = keysFocusTest();
@@ -4679,6 +4825,7 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "reconnect") == 0) ok = reconnectFocusTest();
 	if (strcmp(testFocus, "effects") == 0) ok = effectsFocusTest();
 	if (strcmp(testFocus, "hits") == 0) ok = hitsFocusTest();
+	if (strcmp(testFocus, "shop") == 0) ok = shopFocusTest();
 	if (strcmp(testFocus, "store") == 0) {
 		bool bank = bankFocusTest();
 		bool shop = shopFocusTest();
@@ -4959,6 +5106,51 @@ static void runOnlineTest(bool* sceneReady) {
 		capture(GFX_BOTTOM, AUTOTEST_DIR "autotest_log_pressed.bmp");
 		memcpy(c->texts[i].text, kept, sizeof(kept));
 		welcomePressed = false;
+	}
+	if (net.inLobby) {
+		static const UpdateEntry LONG = {"Test: a long list of changes.", {
+			"This one is only for the test. It has more to say than there is room for, so that there is something to scroll.",
+			"The second part is here to take up some room, as the first did, and goes on over a few lines as they really do.",
+			"The third part begins about where the box ends, and so it is cut off until somebody scrolls down to it.",
+			"The fourth part cannot be seen at all at first.", "This is the last line."}, NULL};
+		bool newest = updateAt == 0 && updateScroll == 0, scrolls, pages = true;
+		handleInput(0, KEY_DDOWN, NO_TOUCH, NO_PAD);
+		scrolls = (updateScroll > 0) == (updateLimit() > 0);
+		updateScroll = 0;
+		updateLong = &LONG;
+		scrolls = scrolls && updateLimit() > 40;
+		updateLogMove();
+		capture(GFX_TOP, AUTOTEST_DIR "autotest_log_long.bmp");
+		for (int i = 0; i < 6; i++) handleInput(0, KEY_DDOWN, NO_TOUCH, NO_PAD);
+		gameFrames(100);
+		capture(GFX_TOP, AUTOTEST_DIR "autotest_log_half.bmp");
+		for (int i = 0; i < 60; i++) {
+			handleInput(0, KEY_DDOWN, NO_TOUCH, NO_PAD);
+			gameFrames(1);
+		}
+		scrolls = scrolls && updateScroll == updateLimit();
+		capture(GFX_TOP, AUTOTEST_DIR "autotest_log_end.bmp");
+		int limit = updateLimit();
+		long since = nowMs();
+		updateLogMove();
+		long moveMs = nowMs() - since;
+		for (int i = 1; i <= UPDATE_COUNT; i++) { // one more press than there are
+			handleInput(KEY_R, KEY_R, NO_TOUCH, NO_PAD);
+			gameFrames(100);
+			pages = pages && updateScroll == 0 && updateAt == (i < UPDATE_COUNT ? i : UPDATE_COUNT - 1);
+		}
+		capture(GFX_TOP, AUTOTEST_DIR "autotest_log_old.bmp");
+		updateLong = NULL;
+		updateLogShown = false; // opened anew, it is on the newest again
+		gameFrames(300);
+		newest = newest && updateAt == 0 && updateScroll == 0;
+		handleInput(KEY_R, KEY_R, NO_TOUCH, NO_PAD);
+		handleInput(KEY_L, KEY_L, NO_TOUCH, NO_PAD);
+		gameFrames(100);
+		pages = pages && updateAt == 0;
+		fprintf(testOut, "log newest=%d scrolls=%d pages=%d limit=%d move_ms=%ld\n", newest, scrolls, pages, limit, moveMs);
+		updateLogGood = newest && scrolls && pages && updateKept != NULL;
+		waited &= updateLogGood;
 	}
 	fprintf(testOut, "lobby_waits_for_press=%d lobby=%d actions=%ld\n", waited, net.inLobby, actionsSent);
 	capture(GFX_BOTTOM, AUTOTEST_DIR "autotest_ui_lobby.bmp");

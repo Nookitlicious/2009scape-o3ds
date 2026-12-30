@@ -34,7 +34,7 @@ static OverlayPart overlayParts[OVERLAYS_PARTS];
 static int overlayPartCount = 0;
 static bool overlayDirty = false, overlayPicture = false;
 static u32 overlayMark = 0, overlayDrawnAt = 0;
-static int overlayModelsLeft = 0, overlayWidth = 0;
+static int overlayModelsLeft = 0, overlayWidth = 0, overlayRoom = 0; // room is what the status bar had
 static double overlayTicks = 0;
 // The pictures under and over whatever moves. The blocks are which rows of each have anything on them.
 static struct {
@@ -132,7 +132,8 @@ static void placePart(OverlayPart* p, int width) {
 	p->w = w * 256 / p->scale;
 	p->h = h * 256 / p->scale;
 	p->x = w < CANVAS_W ? p->left * (width - p->w) / (CANVAS_W - w) : (width - p->w) / 2;
-	p->y = h < CANVAS_H ? p->top * (SCREEN_H - p->h) / (CANVAS_H - h) : (SCREEN_H - p->h) / 2;
+	const int room = p->h + barRoom() <= SCREEN_H ? barRoom() : 0; // what fills the screen stays behind the status bar
+	p->y = h < CANVAS_H ? room + p->top * (SCREEN_H - room - p->h) / (CANVAS_H - h) : (SCREEN_H - p->h) / 2;
 }
 
 static void overlaysPlace(int width) {
@@ -382,12 +383,13 @@ static void drawOverlayPicture(void) {
 	}
 	int width = gameOnBottom ? 320 : 400;
 	u32 mark = screen_mark(&overlayScreen, screenHost());
-	if (mark != overlayMark || width != overlayWidth || overlayScreen.later || overlayModelsLeft) overlayDirty = true;
+	if (mark != overlayMark || width != overlayWidth || barRoom() != overlayRoom || overlayScreen.later || overlayModelsLeft) overlayDirty = true;
 	if (overlaySending.on || !overlayDirty || (u32)nowMs() - overlayDrawnAt < OVERLAYS_DRAW_MS) return;
 	u64 tick = svcGetSystemTick();
 	overlayDirty = false;
 	overlayMark = mark;
 	overlayWidth = width;
+	overlayRoom = barRoom();
 	screenSpriteReading = false;
 	overlaysPaint(width);
 	double ms = (svcGetSystemTick() - tick) / (double)CPU_TICKS_PER_MSEC;

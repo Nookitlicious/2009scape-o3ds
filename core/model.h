@@ -10,7 +10,7 @@ typedef struct {
 	int vertexCount, triangleCount, texturedCount;
 	int priority;
 	int32_t *vx, *vy, *vz;
-	int32_t *ta, *tb, *tc;
+	uint16_t *ta, *tb, *tc; // the corners of the triangles
 	int16_t* colors;
 	int8_t* info;       // NULL if absent
 	int8_t* alpha;      // NULL if absent
@@ -22,6 +22,10 @@ typedef struct {
 	int32_t* vertexBones;   // NULL if absent
 	int32_t* triangleBones; // NULL if absent
 } RawModel;
+
+// Set when something could not be made for want of memory, by everything here and in scene.h, on the thread it happened on.
+// Whatever came of it is not to be kept, and may be tried again. Only those who look at it clear it, before they begin.
+extern __thread int model_short;
 
 // Returns 0 on success. Free with model_free.
 int model_decode(RawModel* m, const uint8_t* src, size_t size);
@@ -89,6 +93,7 @@ typedef struct {
 } NpcDef;
 
 void npc_decode(NpcDef* d, int id, const uint8_t* src, size_t size);
+void npc_free(NpcDef* d);
 
 // A body part a player can choose.
 typedef struct {
@@ -99,6 +104,7 @@ typedef struct {
 } IdkDef;
 
 void idk_decode(IdkDef* d, const uint8_t* src, size_t size);
+void idk_free(IdkDef* d);
 
 // An item. Only what is needed to wear and name it.
 typedef struct {

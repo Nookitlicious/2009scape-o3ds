@@ -318,11 +318,10 @@ void terrain_scene_init(TerrainScene* scene, int originX, int originY) {
 	ensure_cos();
 }
 
+static void free_tiles(TerrainScene* s);
+
 void terrain_drop_tiles(TerrainScene* scene) {
-	free(scene->plain);
-	free(scene->shaped);
-	scene->plain = NULL;
-	scene->shaped = NULL;
+	free_tiles(scene);
 	scene->plainCount = scene->plainCapacity = scene->shapedCount = scene->shapedCapacity = 0;
 	memset(scene->plainIndex, 0xFF, sizeof(scene->plainIndex));
 	memset(scene->shapedIndex, 0xFF, sizeof(scene->shapedIndex));
@@ -330,15 +329,12 @@ void terrain_drop_tiles(TerrainScene* scene) {
 }
 
 void terrain_scene_free(TerrainScene* scene) {
-	free(scene->plain);
-	free(scene->shaped);
+	free_tiles(scene);
 	free(scene->seabed);
 	scene->seabed = NULL;
 	if (scene->lights) free(scene->lights->lamps);
 	free(scene->lights);
 	scene->lights = NULL;
-	scene->plain = NULL;
-	scene->shaped = NULL;
 }
 
 // noiseX and noiseY are the world position of the scene, or 0 in a scene of pieces, as in the client.
@@ -564,11 +560,44 @@ static void build_shaped(ShapedTile* t, int shape, int rotation, int overlayText
 	}
 }
 
+// Room for the tiles of one scene, kept from one to the next. Growing them took blocks of over a megabyte, and after many maps
+// the free memory is in pieces far smaller than that. A scene that finds them in use, or needs more, still gets its own.
+#define KEPT_PLAIN 32768
+#define KEPT_SHAPED 8192
+static PlainTile* keptPlain;
+static ShapedTile* keptShaped;
+static int keptPlainUsed, keptShapedUsed;
+
+int terrain_reserve(void) {
+	if (!keptPlain) keptPlain = malloc(KEPT_PLAIN * sizeof(PlainTile));
+	if (!keptShaped) keptShaped = malloc(KEPT_SHAPED * sizeof(ShapedTile));
+	return keptPlain && keptShaped ? 0 : TERRAIN_NO_MEMORY;
+}
+
+static void free_tiles(TerrainScene* s) {
+	if (s->plain && s->plain == keptPlain) keptPlainUsed = 0;
+	else free(s->plain);
+	if (s->shaped && s->shaped == keptShaped) keptShapedUsed = 0;
+	else free(s->shaped);
+	s->plain = NULL;
+	s->shaped = NULL;
+}
+
 static PlainTile* add_plain(TerrainScene* s, int level, int x, int y) {
+	if (!s->plain && keptPlain && !keptPlainUsed) {
+		keptPlainUsed = 1;
+		s->plain = keptPlain;
+		s->plainCapacity = KEPT_PLAIN;
+	}
 	if (s->plainCount == s->plainCapacity) {
 		uint32_t cap = s->plainCapacity ? s->plainCapacity * 2 : 4096;
-		PlainTile* p = realloc(s->plain, cap * sizeof(PlainTile));
+		const int kept = s->plain && s->plain == keptPlain;
+		PlainTile* p = realloc(kept ? NULL : s->plain, cap * sizeof(PlainTile));
 		if (!p) return NULL;
+		if (kept) {
+			memcpy(p, keptPlain, s->plainCount * sizeof(PlainTile));
+			keptPlainUsed = 0;
+		}
 		s->plain = p;
 		s->plainCapacity = cap;
 	}
@@ -577,10 +606,20 @@ static PlainTile* add_plain(TerrainScene* s, int level, int x, int y) {
 }
 
 static ShapedTile* add_shaped(TerrainScene* s, int level, int x, int y) {
+	if (!s->shaped && keptShaped && !keptShapedUsed) {
+		keptShapedUsed = 1;
+		s->shaped = keptShaped;
+		s->shapedCapacity = KEPT_SHAPED;
+	}
 	if (s->shapedCount == s->shapedCapacity) {
 		uint32_t cap = s->shapedCapacity ? s->shapedCapacity * 2 : 1024;
-		ShapedTile* p = realloc(s->shaped, cap * sizeof(ShapedTile));
+		const int kept = s->shaped && s->shaped == keptShaped;
+		ShapedTile* p = realloc(kept ? NULL : s->shaped, cap * sizeof(ShapedTile));
 		if (!p) return NULL;
+		if (kept) {
+			memcpy(p, keptShaped, s->shapedCount * sizeof(ShapedTile));
+			keptShapedUsed = 0;
+		}
 		s->shaped = p;
 		s->shapedCapacity = cap;
 	}
@@ -788,7 +827,7 @@ int terrain_build(TerrainScene* s, const TerrainTypes* types, const uint32_t* pa
 				int uc[4] = {multiply_safe(lSW, q), multiply_safe(lSE, q), multiply_safe(lNE, q), multiply_safe(lNW, q)};
 				if (over == 0) {
 					PlainTile* t = add_plain(s, level, i, j);
-					if (!t) return -1;
+					if (!t) return TERRAIN_NO_MEMORY;
 					t->colorSW = uc[0]; t->colorSE = uc[1]; t->colorNE = uc[2]; t->colorNW = uc[3];
 					t->texture = -1;
 					t->flatColor = underRgb;
@@ -813,14 +852,14 @@ int terrain_build(TerrainScene* s, const TerrainTypes* types, const uint32_t* pa
 				int oc[4] = {multiply_gray(base, lSW), multiply_gray(base, lSE), multiply_gray(base, lNE), multiply_gray(base, lNW)};
 				if (shape == 1) {
 					PlainTile* t = add_plain(s, level, i, j);
-					if (!t) return -1;
+					if (!t) return TERRAIN_NO_MEMORY;
 					t->colorSW = oc[0]; t->colorSE = oc[1]; t->colorNE = oc[2]; t->colorNW = oc[3];
 					t->texture = texture;
 					t->flatColor = overRgb;
 					t->flat = hSW == hSE && hSW == hNE && hSW == hNW;
 				} else {
 					ShapedTile* t = add_shaped(s, level, i, j);
-					if (!t) return -1;
+					if (!t) return TERRAIN_NO_MEMORY;
 					build_shaped(t, shape, angle, texture, i, j, hSW, hSE, hNE, hNW, uc, oc, underRgb, overRgb);
 				}
 			}

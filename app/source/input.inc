@@ -17,7 +17,10 @@ static bool pageTurns(void);
 static void paperMove(int down);
 static bool controlsScroll(int step);
 static void pressControlsOpen(void);
+static void pressPluginsOpen(void);
+static void feedbackOpen(void);
 static void screenTurn(int way);
+static void closeWindow(void);
 #define PAPER_STEP 3 // pixels for each frame the button is down
 
 // The stored level that a floor is on at a tile. On bridges, and floors built like them, it is the one above.
@@ -245,6 +248,7 @@ static int pickObjectsAt(int sx, int sy, int width, int* hits) {
 }
 
 static bool welcomePressed;
+static void updateLogKeys(u32 down, u32 held, int padY); // in updatelog.inc
 
 static void swapScreens(void) {
 	gameOnBottom = !gameOnBottom;
@@ -290,7 +294,7 @@ static void walkTo(int localX, int localY) {
 
 // ---- action menu ----
 
-enum { ENTRY_PERSON, ENTRY_PAGE, ENTRY_SCREEN, ENTRY_CAST_NPC, ENTRY_CAST_PLAYER, ENTRY_CAST_LOC, ENTRY_CAST_GROUND, ENTRY_CAST_ITEM, ENTRY_OBJECT, ENTRY_EXAMINE, ENTRY_NPC, ENTRY_NPC_EXAMINE, ENTRY_PLAYER, ENTRY_ITEM, ENTRY_ITEM_USE, ENTRY_ITEM_EXAMINE, ENTRY_USE_NPC, ENTRY_USE_PLAYER, ENTRY_USE_LOC, ENTRY_GROUND, ENTRY_USE_GROUND, ENTRY_WORN, ENTRY_WALK, ENTRY_MUSIC, ENTRY_CANCEL };
+enum { ENTRY_PERSON, ENTRY_PAGE, ENTRY_SCREEN, ENTRY_CAST_NPC, ENTRY_CAST_PLAYER, ENTRY_CAST_LOC, ENTRY_CAST_GROUND, ENTRY_CAST_ITEM, ENTRY_OBJECT, ENTRY_EXAMINE, ENTRY_NPC, ENTRY_NPC_EXAMINE, ENTRY_PLAYER, ENTRY_ITEM, ENTRY_ITEM_USE, ENTRY_ITEM_EXAMINE, ENTRY_USE_NPC, ENTRY_USE_PLAYER, ENTRY_USE_LOC, ENTRY_GROUND, ENTRY_GROUND_TAG, ENTRY_GROUND_HIDE, ENTRY_USE_GROUND, ENTRY_WORN, ENTRY_WALK, ENTRY_MUSIC, ENTRY_CANCEL };
 
 typedef struct {
 	int kind, object, option, tileX, tileY;
@@ -329,7 +333,7 @@ static u32 entryColour(int kind) {
 	switch (kind) {
 	case ENTRY_NPC: case ENTRY_NPC_EXAMINE: case ENTRY_CAST_NPC: case ENTRY_USE_NPC: return 0xFFFF00;
 	case ENTRY_OBJECT: case ENTRY_EXAMINE: case ENTRY_CAST_LOC: case ENTRY_USE_LOC: return 0x00FFFF;
-	case ENTRY_GROUND: case ENTRY_USE_GROUND: case ENTRY_CAST_GROUND: case ENTRY_CAST_ITEM: return 0xFF9040;
+	case ENTRY_GROUND: case ENTRY_GROUND_TAG: case ENTRY_GROUND_HIDE: case ENTRY_USE_GROUND: case ENTRY_CAST_GROUND: case ENTRY_CAST_ITEM: return 0xFF9040;
 	case ENTRY_ITEM: case ENTRY_ITEM_USE: case ENTRY_ITEM_EXAMINE: case ENTRY_WORN: case ENTRY_PAGE: case ENTRY_MUSIC: return 0xFF9040;
 	}
 	return 0xFFFFFF;
@@ -357,6 +361,11 @@ static bool withinFight(const NetLook* l) {
 	return abs(self->combat - l->combat) <= highest * 10 / 100 + range + 5;
 }
 
+static void groundMark(int id, bool hide); // in pluginground.inc
+static void addGroundMarks(int id, const char* name, int limit);
+static const char* itemListLast; // in pluginitems.inc
+static u32 itemListRgb;
+
 static void addEntry(int kind, int object, int option, int tileX, int tileY, const char* verb, const char* name) {
 	if (menuCount >= MENU_ROWS) return;
 	if (menuCount == 0) {
@@ -374,7 +383,7 @@ static void addEntry(int kind, int object, int option, int tileX, int tileY, con
 	snprintf(e->label, sizeof(e->label), "%s%s%s", verb, name[0] ? " " : "", name);
 	size_t length = strlen(e->label), at = strlen(verb) + 1;
 	e->nameAt = (u8)(name[0] && at < length ? at : length);
-	e->nameRgb = entryColour(kind);
+	e->nameRgb = name == itemListLast ? itemListRgb : entryColour(kind);
 	e->levelAt = 0;
 	const char* level = strstr(e->label + e->nameAt, " (level-");
 	if (level && (e->nameRgb == 0xFFFF00 || kind == ENTRY_PLAYER || kind == ENTRY_CAST_PLAYER || kind == ENTRY_USE_PLAYER)) {
@@ -396,9 +405,11 @@ static void playerLabel(const NetLook* l, char* out, size_t size) {
 	else snprintf(out, size, "%s (level-%d)", l->name, l->combat);
 }
 
-// The client lists Attack below Walk here when the target is stronger, so a plain press cannot start a fight by accident.
+// The client lists Attack below Walk here when the target is stronger, so a plain press cannot start a fight by accident. Attack First, after MiniMenuQOL
+// by Ceikry, puts it above for monsters.
 static bool npcOptionLow(const NpcDef* d, int op) {
-	return strcasecmp(d->ops[op], "Attack") == 0 && d->combatLevel > selfCombat();
+	static const int WITHIN[4] = {1 << 20, 10, 20, 50};
+	return strcasecmp(d->ops[op], "Attack") == 0 && d->combatLevel > selfCombat() + (prefs[PREF_ATTACK] ? WITHIN[prefs[PREF_ATTACK_WITHIN] & 3] : 0);
 }
 
 static bool playerOptionLow(const NetLook* l, int option) {
@@ -616,7 +627,28 @@ static void leavePerson(void) {
 	panelDirty = true;
 }
 
+// The pen with the rats under Tutorial Island. Its instructor can be talked to through the fence, and after that the server
+// keeps the gate shut, also for the one who is still inside. PEN_BAR is how full the bar of progress is before that talk.
+#define PEN_TUTOR 944
+#define PEN_BAR_VARP 406
+#define PEN_BAR 15
+
+static bool insidePen(int x, int y) {
+	static const s16 LAST_X[] = {3104, 3105, 3106, 3106, 3108, 3109, 3109, 3110, 3110, 3110, 3110, 3109, 3108, 3105}; // from y 9510 on
+	return y >= 9510 && y < 9510 + (int)(sizeof(LAST_X) / sizeof(LAST_X[0])) && x >= 3096 && x <= LAST_X[y - 9510];
+}
+
+static bool penWouldLock(int npc, int option) {
+	if (npc != PEN_TUTOR || net.varps[PEN_BAR_VARP] != PEN_BAR || !insidePen(net_world_x(&net), net_world_y(&net))) return false;
+	const NpcDef* d = npcShown(npc);
+	return d && option >= 0 && option < 5 && d->ops[option] && strcasecmp(d->ops[option], "Talk-to") == 0;
+}
+
 static void runEntryNow(const MenuEntry* e) {
+	if (e->kind == ENTRY_GROUND_TAG || e->kind == ENTRY_GROUND_HIDE) {
+		groundMark(e->object, e->kind == ENTRY_GROUND_HIDE);
+		return;
+	}
 	if (runPage(e) || runScreen(e)) return;
 	if (runCast(e)) return;
 	if (usingSlot >= 0 && e->kind != ENTRY_USE_NPC && e->kind != ENTRY_USE_PLAYER && e->kind != ENTRY_USE_LOC && e->kind != ENTRY_USE_GROUND) cancelUse();
@@ -684,6 +716,10 @@ static void runEntryNow(const MenuEntry* e) {
 		// It may have left while the menu was open.
 		for (int i = 0; i < net.npcCount; i++) {
 			if (net.npcs[i].index != e->object) continue;
+			if (penWouldLock(net.npcs[i].type, e->option)) {
+				net_say(&net, "Leave the pen by the gate first, then talk to him.");
+				break;
+			}
 			approachNpc(e->object);
 			net_npc_action(&net, e->option, e->object);
 			actionsSent++;
@@ -741,11 +777,24 @@ static void menuTurn(void) {
 	panelDirty = true;
 }
 
+static int cursorSpeed(void) {
+	return prefs[PREF_CURSOR] ? prefs[PREF_CURSOR] : CURSOR_USUAL;
+}
+
+// By time, so that it goes as fast at any frame rate. A longer wait than the slowest limit on frames is a hitch, which must
+// not throw it across the screen.
+#define CURSOR_A_SECOND 200.0f // pixels, at the usual speed with the pad pushed all the way
+#define CURSOR_MOST_MS (1000.0 / FPS_LEAST)
+
+static double inputFrameMs = 16.7; // how long the last frame took
+
 static bool cursorMove(circlePosition pad) {
 	float mx = pad.dx / 156.0f, my = pad.dy / 156.0f;
 	if (mx == 0 && my == 0) return false;
-	cursorX += mx * 5.0f;
-	cursorY -= my * 5.0f;
+	const float seconds = (float)(inputFrameMs < CURSOR_MOST_MS ? inputFrameMs : CURSOR_MOST_MS) / 1000.0f;
+	const float step = CURSOR_A_SECOND * seconds * cursorSpeed() / CURSOR_USUAL;
+	cursorX += mx * step;
+	cursorY -= my * step;
 	cursorX = cursorX < 0 ? 0 : cursorX > 399 ? 399 : cursorX;
 	cursorY = cursorY < 0 ? 0 : cursorY > 239 ? 239 : cursorY;
 	return true;
@@ -782,12 +831,22 @@ static void handleMenu(u32 down, touchPosition touch, circlePosition pad) {
 
 // ---- presses ----
 
+static bool speedHeld; // in controls.inc
+static void speedFollow(u32 held, touchPosition touch);
+static bool dropPress(int x, int y, int width); // in plugingame.inc
+static void dropUpdate(void);
+static void replyUpdate(void);
+static void pressReply(void);
+static bool dropLit; // in bag.inc
+static void runBagTap(void);
+
 static void pressPanel(int x, int y, int width) {
 	if (dialogInFront() && pressDialog(x, y)) return;
 	if (pressPage(x, y, width)) return;
 	if (pressGuide(x, y, width)) return;
 	if (!journalActive() && pressScreen(x, y, width)) return;
 	if (!tabEmpty(panelTab) && pressList(x, y, width)) return;
+	if (dropPress(x, y, width)) return;
 	int combatButton = combatButtonAt(x, y, width);
 	if (combatButton >= 0 && !tabEmpty(TAB_COMBAT)) {
 		pressCombat(combatButton);
@@ -875,12 +934,18 @@ static void pressPanel(int x, int y, int width) {
 			pressWorldMapOpen();
 		} else if (w->id == WIDGET_CONTROLS) {
 			pressControlsOpen();
+		} else if (w->id == WIDGET_PLUGINS) {
+			pressPluginsOpen();
+		} else if (w->id == WIDGET_FEEDBACK) {
+			feedbackOpen();
 		} else if (w->id >= WIDGET_FILTER0 && w->id < WIDGET_FILTER_END) {
 			pressChatFilter(w->id - WIDGET_FILTER0);
 		} else if (w->id == WIDGET_REPORT) {
 			pressReportOpen();
 		} else if (w->id == WIDGET_CHAT_PRIVATE) {
 			pressChatPrivate();
+		} else if (w->id == WIDGET_CHAT_REPLY) {
+			pressReply();
 		} else if (w->id == WIDGET_SOCIAL_ADD) {
 			pressSocialAdd();
 		} else if (w->id == WIDGET_SOCIAL_DEL) {
@@ -899,15 +964,67 @@ static void pressPanel(int x, int y, int width) {
 // A plain press does whatever the top of the menu would do.
 static bool hintPress(int x, int y);
 static bool rulesPress(int x, int y);
+static bool swapPress(int x, int y);
 
 static void pressGame(int x, int y, int width) {
-	if (!online || net.inLobby || rulesPress(x, y) || hintPress(x, y)) return;
+	if (!online || net.inLobby || rulesPress(x, y) || hintPress(x, y) || swapPress(x, y)) return;
 	buildMenu(x, y, width);
 	if (menuEntries[0].kind != ENTRY_CANCEL) runEntry(&menuEntries[0]);
 }
 
 static bool touchPending = false;
 static long touchStart;
+
+// ---- the stylus turning the view ----
+
+// The scene goes along with the stylus: to the side it turns, and pulling it down looks at it more from above.
+#define VIEW_DRAG_PIXELS 8        // as in the bag, so that a shaky tap stays a tap
+#define VIEW_DRAG_TURN 0.01f      // radians for each pixel, which is half a turn from one side of the screen to the other
+#define VIEW_DRAG_TILT 0.005f
+#define VIEW_DRAG_LEAP 80         // further than a stylus goes in a frame, so it is noise or the game stood still meanwhile
+
+static bool viewDragging = false;
+static int viewDragX, viewDragY;         // where it was last, or before it is a drag, where it came down
+static int viewDragWaitX, viewDragWaitY; // the last step, which waits for the next sample
+static int viewDragFar;                  // samples in a row that were far enough to be a drag
+
+static void viewDragBegin(int x, int y) {
+	viewDragging = false;
+	viewDragX = x;
+	viewDragY = y;
+	viewDragFar = 0;
+}
+
+// Whether this press has become a drag, which then is no tap and no long press any more.
+static bool viewDragStarts(touchPosition touch) {
+	if (!prefs[PREF_DRAG_VIEW] || !gameOnBottom || (touch.px == 0 && touch.py == 0)) return false;
+	const int dx = touch.px - viewDragX, dy = touch.py - viewDragY;
+	viewDragFar = dx * dx + dy * dy >= VIEW_DRAG_PIXELS * VIEW_DRAG_PIXELS ? viewDragFar + 1 : 0;
+	if (viewDragFar < 2) return false; // one bad sample is not a drag
+	viewDragX = touch.px; // from here on, so that the view does not jump
+	viewDragY = touch.py;
+	viewDragWaitX = viewDragWaitY = 0;
+	return viewDragging = true;
+}
+
+// Every step is taken one sample late, so that the last one is never taken: that one is often wrong, as the stylus lifts.
+static void viewDragFollow(u32 held, touchPosition touch) {
+	if (!(held & KEY_TOUCH) || !gameOnBottom) {
+		viewDragging = false;
+		return;
+	}
+	if (touch.px == 0 && touch.py == 0) return;
+	if (viewDragWaitX) {
+		yaw += viewDragWaitX * VIEW_DRAG_TURN;
+		panelDirty = true; // the map turns too
+	}
+	if (viewDragWaitY) cameraTiltBy(viewDragWaitY * VIEW_DRAG_TILT);
+	viewDragWaitX = touch.px - viewDragX;
+	viewDragWaitY = touch.py - viewDragY;
+	if (abs(viewDragWaitX) > VIEW_DRAG_LEAP || abs(viewDragWaitY) > VIEW_DRAG_LEAP) viewDragWaitX = viewDragWaitY = 0;
+	viewDragX = touch.px;
+	viewDragY = touch.py;
+}
 
 // Dropping it outside the grid or back on itself does nothing, which is how to change your mind.
 static void bagDrop(int from, int to) {
@@ -924,7 +1041,7 @@ static bool bagByCursor = false;
 
 static bool bagCursorBegin(void) {
 	int slot = bagSlotAt((int)cursorX, (int)cursorY, 400);
-	if (slot < 0 || usingSlot >= 0 || bagItemAt(slot) < 0 || dialogInFront() || pageActive() || guideActive() || journalActive() || screenActive()) return false;
+	if (slot < 0 || usingSlot >= 0 || bagItemAt(slot) < 0) return false;
 	touchPending = false;
 	bagByCursor = true;
 	bagPressSlot = slot;
@@ -981,9 +1098,7 @@ static void handleBagPress(u32 held, touchPosition touch) {
 	bagPressSlot = -1;
 	// The oldest kept position is from before the stylus began to lift, so it is where it was really resting.
 	if (bagDragging) bagDrop(from, bagSlotAt(bagHistoryX[0], bagHistoryY[0], 320));
-	else if (menuEntries[0].kind != ENTRY_CANCEL) {
-		runEntry(&menuEntries[0]);
-	}
+	else if (!dropLit || bagItemAt(from) == bagPressItem) runBagTap(); // never drops what took its place meanwhile
 }
 
 // A worn stick does not come to rest in the middle, so the first part of the way counts for nothing. What is left of it
@@ -1001,9 +1116,47 @@ static void padSettle(circlePosition* pad) {
 	pad->dy = (s16)lroundf(pad->dy * scale);
 }
 
+// The two small buttons at the back are a mouse's: ZR is A, and ZL is Y.
+static u32 mouseKeys(u32 keys) {
+	if (keys & KEY_ZR) keys |= KEY_A;
+	if (keys & KEY_ZL) keys |= KEY_Y;
+	return keys;
+}
+
+// L and R go through what can be pressed around the panel in the order it is seen, from Map along the top and then along
+// the bottom, and round again. Chat is before the bottom row with Rightpaw, and after it with Leftpaw. It is a press on that tab.
+static void tabStep(int step) {
+	if (!tabInFront()) return;
+	const int count = TAB_COUNT + 2, chat = prefs[PREF_LEFTPAW] ? count - 1 : 8; // 8 is after Map and the seven of the top row
+	int at = panelTab == TAB_MAP ? 0 : panelTab == TAB_CHAT ? chat : panelTab + 1 + (panelTab + 1 >= chat);
+	for (int i = 0; i < count; i++) {
+		at = (at + step + count) % count;
+		int tab = at == 0 ? TAB_MAP : at == chat ? TAB_CHAT : at - 1 - (at > chat);
+		if (tab < TAB_COUNT && (tabToCome(tab) || net_component_hidden(&net, 548 << 16 | tabComponent(tab)) == 1)) continue;
+		if (tab < TAB_COUNT) pressTab(tab);
+		else panelTab = tab;
+		panelDirty = true;
+		return;
+	}
+}
+
 static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition pad) {
+	if (bindInput(down)) return;
+	bindLetGo &= held;
+	const u32 fixed = bindsFixed();
+	down = mouseKeys(bindsTurn(down, fixed));
+	held = mouseKeys(bindsTurn(held & ~bindLetGo, fixed));
+	if (online && net.inLobby) { // these belong to the update log there, and not to the camera
+		updateLogKeys(down, held, pad.dy);
+		down &= ~(KEY_L | KEY_R | KEY_DUP | KEY_DDOWN);
+		held &= ~(KEY_L | KEY_R | KEY_DUP | KEY_DDOWN);
+	}
 	if (menuOpen) {
 		handleMenu(down, touch, pad);
+		return;
+	}
+	if ((down & KEY_X) && prefs[PREF_REPLY] && prefs[PREF_REPLY_WITH] != 2 && online && !net.inLobby && bagPressSlot < 0 && !touchPending) {
+		pressReply();
 		return;
 	}
 	if (down & (KEY_A | KEY_Y)) {
@@ -1025,7 +1178,12 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 		listTouchCancel();
 		swapScreens();
 	}
-	if ((down & KEY_B) && castComponent >= 0) cancelCast();
+	// One thing for each press: a spell or an item that was chosen, and only then the window.
+	if (down & KEY_B) {
+		if (castComponent >= 0) cancelCast();
+		else if (usingSlot >= 0) cancelUse();
+		else if (online && !speedHeld) closeWindow();
+	}
 	const bool reading = online && (bookOpen() || paperMoves()), turning = online && pageTurns();
 	if (turning && (down & (KEY_DLEFT | KEY_DRIGHT))) screenTurn(down & KEY_DRIGHT ? 1 : -1);
 	if (reading && (held & (KEY_DUP | KEY_DDOWN))) paperMove(held & KEY_DDOWN ? PAPER_STEP : -PAPER_STEP);
@@ -1042,9 +1200,10 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 	if (online) {
 		float mx = pad.dx / 156.0f, my = pad.dy / 156.0f;
 		const bool scrolls = controlsScroll(held & KEY_DUP ? -PAPER_STEP : held & KEY_DDOWN ? PAPER_STEP : 0);
-		const u32 zoomKeys = worldMapShows() ? 0 : reading || scrolls ? KEY_L | KEY_R : KEY_L | KEY_R | KEY_DUP | KEY_DDOWN;
-		if (held & zoomKeys & (KEY_R | KEY_DUP) && zoom > 5.0f) zoom -= 0.2f;
-		if (held & zoomKeys & (KEY_L | KEY_DDOWN) && zoom < 30.0f) zoom += 0.2f;
+		const u32 zoomKeys = worldMapShows() || reading || scrolls ? 0 : KEY_DUP | KEY_DDOWN;
+		if ((down & (KEY_L | KEY_R)) && !worldMapShows() && bagPressSlot < 0) tabStep(down & KEY_R ? 1 : -1);
+		if (held & zoomKeys & KEY_DUP && zoom > 5.0f) zoom -= 0.2f;
+		if (held & zoomKeys & KEY_DDOWN && zoom < 30.0f) zoom += 0.2f;
 		if (held & KEY_CSTICK_UP) cameraTiltBy(0.02f);
 		if (held & KEY_CSTICK_DOWN) cameraTiltBy(-0.02f);
 		if (worldMapButtons(down, mx, my)) mx = my = 0;
@@ -1058,6 +1217,8 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 		}
 		if ((down & KEY_Y) && !gameOnBottom) {
 			openMenu((int)cursorX, (int)cursorY, 400);
+		} else if ((down & KEY_Y) && pageCursorMenu((int)cursorX, (int)cursorY, 400)) {
+			// the page has every press, whether or not there was anything to list
 		} else if ((down & KEY_Y) && openScreenMenu((int)cursorX, (int)cursorY, 400)) {
 			// that was all of it
 		} else if ((down & KEY_Y) && openMusicMenu((int)cursorX, (int)cursorY, 400)) {
@@ -1075,17 +1236,19 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 				panelDirty = true;
 			}
 		}
-		if ((down & KEY_B) && usingSlot >= 0) cancelUse();
 	}
 
-	if (bagPressSlot >= 0 && bagByCursor) {
+	if (speedHeld) {
+		speedFollow(held, touch);
+	} else if (bagPressSlot >= 0 && bagByCursor) {
 		// one thing at a time
 	} else if (down & KEY_TOUCH) {
 		if (gameOnBottom) {
 			// Wait to see whether this is a tap or a long press. The choices are fixed now,
 			// so they describe what was under the stylus even if an NPC then walks away.
-			touchPending = online && !net.inLobby && !rulesPress(touch.px, touch.py) && !hintPress(touch.px, touch.py);
+			touchPending = online && !net.inLobby && !rulesPress(touch.px, touch.py) && !hintPress(touch.px, touch.py) && !swapPress(touch.px, touch.py);
 			if (touchPending) buildMenu(touch.px, touch.py, 320);
+			viewDragBegin(touch.px, touch.py);
 			touchStart = nowMs();
 		} else if (!worldMapTouchBegin(touch.px, touch.py) && !screenTouchBegin(touch.px, touch.py)) {
 			// A bag slot works like the game view: a tap does the top option and a long press shows them all.
@@ -1109,7 +1272,7 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 				buildWornMenu(wornSlotAt(touch.px, touch.py, 320));
 				touchPending = true;
 				touchStart = nowMs();
-			} else if (!listTouchBegin(touch.px, touch.py, 320)) {
+			} else if (!panelTipTouchBegin(touch.px, touch.py) && !listTouchBegin(touch.px, touch.py, 320)) {
 				pressPanel(touch.px, touch.py, 320);
 			}
 		}
@@ -1117,14 +1280,20 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 		handleWorldMapTouch(held, touch);
 	} else if (screenTouching()) {
 		handleScreenTouch(held, touch);
+	} else if (panelTipTouching()) {
+		handlePanelTipTouch(held, touch);
 	} else if (listTouching()) {
 		handleListTouch(held, touch);
 	} else if (bagPressSlot >= 0) {
 		handleBagPress(held, touch);
+	} else if (viewDragging) {
+		viewDragFollow(held, touch);
 	} else if (touchPending) {
 		if (!(held & KEY_TOUCH)) {
 			touchPending = false;
 			if (menuEntries[0].kind != ENTRY_CANCEL) runEntry(&menuEntries[0]);
+		} else if (viewDragStarts(touch)) {
+			touchPending = false;
 		} else if ((u32)nowMs() - (u32)touchStart >= LONG_PRESS_MS) {
 			touchPending = false;
 			groupMenu();

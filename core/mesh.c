@@ -44,6 +44,8 @@ typedef struct {
 	uint16_t ground[MAX_GROUND];
 	uint16_t* wash;
 	uint32_t washCount;
+	int above; // the level over the object being added, 0 for none
+	int16_t (*bounds)[MESH_CELL_PARTS][6]; // of each part of each cell: lowest x, y and z, then highest. Lowest is over highest where there is nothing
 	int washing, washX, washY; // set for what is under water, with the tile whose water it is
 	MeshPiece* pieces;
 	int pieceCount;
@@ -54,6 +56,10 @@ static int16_t clamp16(int v) {
 }
 
 static void end_part(Builder* b) {
+	if (b->chunk) {
+		b->chunk->groundEnds[b->cell] = (uint16_t)b->groundCount;
+		b->chunk->washEnds[b->cell] = (uint16_t)b->washCount;
+	}
 	if (b->chunk && b->mesh->parts) b->mesh->parts[b->mesh->chunkCount - 1][b->cell][b->part] = (uint16_t)(b->chunk->cells[b->cell].count / 3);
 }
 
@@ -103,11 +109,42 @@ static void place_objects(Builder* b) {
 	}
 }
 
+static void fill_boxes(const Builder* b, MeshBoxes* to) {
+	for (int k = 0; k < 3; k++) {
+		int low = 32767, high = -32768;
+		for (int i = 0; i < 16 * MESH_CELL_PARTS; i++) {
+			const int16_t* p = b->bounds[i / MESH_CELL_PARTS][i % MESH_CELL_PARTS];
+			if (p[k] < low) low = p[k];
+			if (p[k + 3] > high) high = p[k + 3];
+		}
+		int middle = (low + high) >> 1, shift = 0;
+		while (high - middle > 127 << shift || middle - low > 127 << shift) shift++;
+		to->middle[k] = (int16_t)middle;
+		to->shift[k] = (int16_t)shift;
+	}
+	MeshBox* box = to->boxes;
+	for (int cell = 0; cell < 16; cell++)
+		for (int p = 0; p < MESH_CELL_PARTS; p++) {
+			if (!(to->used[cell] >> p & 1)) continue;
+			for (int k = 0; k < 3; k++) {
+				box->low[k] = (int8_t)((b->bounds[cell][p][k] - to->middle[k]) >> to->shift[k]);
+				box->high[k] = (int8_t)-((to->middle[k] - b->bounds[cell][p][k + 3]) >> to->shift[k]);
+			}
+			box++;
+		}
+}
+
+int (*mesh_room_hook)(Mesh* mesh) = NULL;
+
 static int finish_chunk(Builder* b) {
 	Mesh* m = b->mesh;
 	MeshChunk* c = b->chunk;
 	if (!c) return 0;
 	end_part(b);
+	for (int cell = 1; cell < 16; cell++) { // cells with nothing in them end where the one before did
+		if (c->groundEnds[cell] < c->groundEnds[cell - 1]) c->groundEnds[cell] = c->groundEnds[cell - 1];
+		if (c->washEnds[cell] < c->washEnds[cell - 1]) c->washEnds[cell] = c->washEnds[cell - 1];
+	}
 	if (m->parts) // parts with nothing in them end where the one before did
 		for (int cell = 0; cell < 16; cell++) {
 			uint16_t* p = m->parts[m->chunkCount - 1][cell];
@@ -126,7 +163,16 @@ static int finish_chunk(Builder* b) {
 	size_t a = (vertexBytes + 15) & ~(size_t)15;
 	size_t i = (total * 2 + 15) & ~(size_t)15, r = (runs * sizeof(MeshRun) + 15) & ~(size_t)15;
 	size_t g = ((b->groundCount + b->washCount) * 2 + 15) & ~(size_t)15;
-	if (m->poolUsed + a + i + r + g > m->poolSize) return -1;
+	uint32_t boxed[16] = {0};
+	size_t boxes = 0;
+	for (int cell = 0; cell < 16; cell++)
+		for (int p = 0; p < MESH_CELL_PARTS; p++) {
+			if (b->bounds[cell][p][0] > b->bounds[cell][p][3]) continue;
+			boxed[cell] |= 1u << p;
+			boxes++;
+		}
+	size_t x = (sizeof(MeshBoxes) + boxes * sizeof(MeshBox) + 15) & ~(size_t)15;
+	while (m->poolUsed + a + i + r + x + g > m->poolSize) if (!mesh_room_hook || !mesh_room_hook(m)) return -1;
 	c->vertices = m->pool + m->poolUsed;
 	memcpy(c->vertices, b->vertices, vertexBytes);
 	m->poolUsed += a;
@@ -135,6 +181,10 @@ static int finish_chunk(Builder* b) {
 	m->poolUsed += i;
 	c->runs = (MeshRun*)(m->pool + m->poolUsed);
 	m->poolUsed += r;
+	c->boxes = (MeshBoxes*)(m->pool + m->poolUsed);
+	memcpy(c->boxes->used, boxed, sizeof(boxed));
+	fill_boxes(b, c->boxes);
+	m->poolUsed += x;
 	c->ground = (uint16_t*)(m->pool + m->poolUsed);
 	c->groundCount = b->groundCount;
 	memcpy(c->ground, b->ground, (size_t)b->groundCount * 2);
@@ -172,6 +222,7 @@ static int start_chunk(Builder* b) {
 	b->groundCount = 0;
 	b->washCount = 0;
 	b->firstObject = m->objectCount;
+	for (int cell = 0; cell < 16; cell++) for (int p = 0; p < MESH_CELL_PARTS; p++) for (int k = 0; k < 6; k++) b->bounds[cell][p][k] = k < 3 ? 32767 : -32768;
 	if (b->object) b->object = m->objectCount + 1;
 	b->generation++;
 	if (b->generation == 0xFFFF) {
@@ -300,10 +351,15 @@ static void add_triangle(Builder* b, Corner* c, int texture, int alpha) {
 	}
 	open_cell(b);
 	MeshCell* m = &b->chunk->cells[b->cell];
+	int16_t* bounds = b->bounds[b->cell][b->part];
 	uint16_t index[3];
 	for (int k = 0; k < 3; k++) {
 		int16_t p[3];
 		memcpy(p, v[k], 6);
+		for (int i = 0; i < 3; i++) {
+			if (p[i] < bounds[i]) bounds[i] = p[i];
+			if (p[i] > bounds[i + 3]) bounds[i + 3] = p[i];
+		}
 		if (p[0] < m->minX) m->minX = p[0];
 		if (p[0] > m->maxX) m->maxX = p[0];
 		if (p[1] < m->minY) m->minY = p[1];
@@ -467,13 +523,34 @@ static void add_terrain(Builder* b, int level, int x, int y) {
 	b->onGround = 0;
 }
 
+// A wall ends as high as the floor over it, and its top would show through that floor. So it is put a little lower,
+// which cannot be seen when that floor is left out. The sides stay as they are, so that nothing comes apart.
+#define TOP_UNDER 4
+
+static void sink_top(const Builder* b, Corner* c) {
+	const TerrainScene* t = &b->scene->terrain;
+	int x = (c[0].x + c[1].x + c[2].x) / 3, y = (c[0].z + c[1].z + c[2].z) / 3;
+	if (x < 0 || y < 0 || (x >>= 7) >= SCENE_SIZE || (y >>= 7) >= SCENE_SIZE) return;
+	if (t->plainIndex[b->above][x][y] < 0 && t->shapedIndex[b->above][x][y] < 0) return;
+	const int32_t (*h)[105] = (const int32_t (*)[105])t->heights[b->above];
+	for (int k = 0; k < 3; k++) {
+		int inX = c[k].x - x * 128, inY = c[k].z - y * 128;
+		inX = inX < 0 ? 0 : inX > 128 ? 128 : inX;
+		inY = inY < 0 ? 0 : inY > 128 ? 128 : inY;
+		int south = h[x][y] * (128 - inX) + h[x + 1][y] * inX, north = h[x][y + 1] * (128 - inX) + h[x + 1][y + 1] * inX;
+		int off = c[k].y - (south * (128 - inY) + north * inY) / (128 * 128);
+		if (off < -2 || off >= TOP_UNDER) return;
+	}
+	for (int k = 0; k < 3; k++) c[k].y += TOP_UNDER;
+}
+
 static void add_entity(Builder* b, const SceneEntity* e, int wx, int wy, int wz) {
 	if (!e || e->kind != ENTITY_LIT) return; // a model left unlit is never drawn by the client
 	const SceneBase* m = e->base;
 	const TerrainTypes* types = b->scene->types;
 	for (int i = 0; i < m->triangleCount; i++) {
-		if (e->fc[i] == -2) continue;
-		const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = e->fc[i] == -1, light[3] = {e->fa[i], flat ? e->fa[i] : e->fb[i], flat ? e->fa[i] : e->fc[i]};
+		if (e->fc[i] == FACE_HIDDEN) continue;
+		const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = e->fc[i] == FACE_FLAT, light[3] = {e->fa[i], flat ? e->fa[i] : e->fb[i], flat ? e->fa[i] : e->fc[i]};
 		int alpha = m->alpha ? 255 - (m->alpha[i] & 0xFF) : 255, texture = e->textures && e->textures[i] != -1 ? (uint16_t)e->textures[i] : -1;
 		int drawn = texture;
 		if (b->direct) {
@@ -489,6 +566,7 @@ static void add_entity(Builder* b, const SceneEntity* e, int wx, int wy, int wz)
 			c[k] = (Corner){e->vx[at[k]] + wx, e->vy[at[k]] + wy, e->vz[at[k]] + wz, rgb, 0, 0, e->vy[at[k]] + b->washing};
 		}
 		if (drawn >= 0) lay_face(m, i, e->vx, e->vy, e->vz, c);
+		if (b->above) sink_top(b, c);
 		add_triangle(b, c, drawn, alpha);
 	}
 }
@@ -527,6 +605,7 @@ static void end_object(Builder* b, int level, int x, int y, int layer, int id, i
 
 static void add_tile_objects(Builder* b, int level, int x, int y) {
 	const SceneTile* t = &b->scene->tiles[level][x][y];
+	b->above = level + 1 < SCENE_LEVELS ? level + 1 : 0;
 	if (t->wall) {
 		begin_object(b);
 		add_entity(b, t->wall->primary, t->wall->xFine, t->wall->zFine, t->wall->yFine);
@@ -547,6 +626,7 @@ static void add_tile_objects(Builder* b, int level, int x, int y) {
 		add_entity(b, s->entity, s->xFine, s->zFine, s->yFine);
 		end_object(b, level, x, y, 2, s->locId, s->xMax - s->xMin + 1, s->yMax - s->yMin + 1);
 	}
+	b->above = 0;
 }
 
 // The objects on the bottom belong to the ground, so nothing hides them but what is over them.
@@ -589,7 +669,7 @@ size_t mesh_emit_tile(const Scene* scene, const uint32_t* palette, int level, in
 		b.only = pieces[i].texture;
 		pieces[i].start = (uint32_t)b.directCount;
 		add_tile_objects(&b, level, x, y);
-		if (g) add_entity(&b, g->entity, g->xFine, g->zFine, g->yFine);
+		if (g) add_entity(&b, g->entity, g->xFine, g->zFine - SCENE_GROUND_LIFT, g->yFine);
 		pieces[i].count = (uint32_t)b.directCount - pieces[i].start;
 	}
 	*pieceCount = b.pieceCount;
@@ -609,6 +689,7 @@ int mesh_index_model(const ModelSource* scene, const uint32_t* palette, const Sc
 	if (!head || !next) {
 		free(head);
 		free(next);
+		model_short = 1;
 		return -1;
 	}
 	memset(head, 0xFF, sizeof(int) * (size_t)(m->vertexCount + 1));
@@ -618,13 +699,13 @@ int mesh_index_model(const ModelSource* scene, const uint32_t* palette, const Sc
 		b.only = b.pieces[piece].texture;
 		b.pieces[piece].start = written;
 		for (int i = 0; i < m->triangleCount; i++) {
-			if (m->fc[i] == -2) continue;
+			if (m->fc[i] == FACE_HIDDEN) continue;
 			int texture = m->litTextures && m->litTextures[i] != -1 ? (uint16_t)m->litTextures[i] : -1, drawn = pieces ? texture : -1;
 			if (drawn < 0 ? b.only != -1 : !wanted(&b, texture)) {
 				if (drawn < 0 || b.only != -1 || known_piece(&b, texture)) continue;
 				drawn = -1;
 			}
-			const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = m->fc[i] == -1, light[3] = {m->fa[i], flat ? m->fa[i] : m->fb[i], flat ? m->fa[i] : m->fc[i]};
+			const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = m->fc[i] == FACE_FLAT, light[3] = {m->fa[i], flat ? m->fa[i] : m->fb[i], flat ? m->fa[i] : m->fc[i]};
 			int bone = cornerBone && m->triangleBones ? labels ? labels[m->triangleBones[i] & 0xFF] : m->triangleBones[i] & 0xFF : 0, alpha = m->alpha ? 255 - (m->alpha[i] & 0xFF) : 255;
 			Corner c[3];
 			for (int k = 0; k < 3; k++) {
@@ -668,29 +749,92 @@ int mesh_index_model(const ModelSource* scene, const uint32_t* palette, const Sc
 	return count;
 }
 
-void mesh_trim(Mesh* m, uint8_t* pool, int minX, int minY, int maxX, int maxY) {
-	uint32_t kept = 0;
+// Chunks lie in the pool in order, each one's indices and runs right after its vertices.
+size_t mesh_chunk_size(const MeshChunk* c) {
+	return (size_t)((uint8_t*)c->ground - c->vertices) + (((c->groundCount + c->washCount) * 2 + 15) & ~(size_t)15);
+}
+
+static int chunk_touches(const MeshChunk* c, int minX, int minY, int maxX, int maxY) {
+	int x = (int)(c->sector % MESH_SECTOR_GRID) * 8, y = (int)(c->sector / MESH_SECTOR_GRID) * 8;
+	return x + 8 > minX && y + 8 > minY && x <= maxX && y <= maxY;
+}
+
+size_t mesh_move_chunk(MeshChunk* c, uint8_t* to) {
+	size_t size = mesh_chunk_size(c);
+	if (to == c->vertices) return size;
+	ptrdiff_t by = to - c->vertices;
+	memmove(to, c->vertices, size);
+	c->vertices = to;
+	c->indices = (uint16_t*)((uint8_t*)c->indices + by);
+	c->runs = (MeshRun*)((uint8_t*)c->runs + by);
+	c->boxes = (MeshBoxes*)((uint8_t*)c->boxes + by);
+	c->ground = (uint16_t*)((uint8_t*)c->ground + by);
+	c->wash = c->ground + c->groundCount;
+	return size;
+}
+
+size_t mesh_trimmed_size(const Mesh* m, int minX, int minY, int maxX, int maxY) {
+	size_t size = 0;
+	for (uint32_t i = 0; i < m->chunkCount; i++) if (chunk_touches(&m->chunks[i], minX, minY, maxX, maxY)) size += mesh_chunk_size(&m->chunks[i]);
+	return size;
+}
+
+void mesh_move_down(Mesh* m, uint8_t* pool) {
 	size_t used = 0;
+	for (uint32_t i = 0; i + 1 < m->chunkCount; i++) used += mesh_move_chunk(&m->chunks[i], pool + used);
+	m->poolSize += (size_t)(m->pool - pool);
+	m->pool = pool;
+}
+
+void mesh_drop(Mesh* m, int minX, int minY, int maxX, int maxY) {
+	uint32_t kept = 0, objects = 0;
+	uint16_t place[MESH_MAX_CHUNKS];
 	for (uint32_t i = 0; i < m->chunkCount; i++) {
 		MeshChunk c = m->chunks[i];
-		int x = (int)(c.sector % MESH_SECTOR_GRID) * 8, y = (int)(c.sector / MESH_SECTOR_GRID) * 8;
-		if (x + 8 <= minX || y + 8 <= minY || x > maxX || y > maxY) continue;
-		// Chunks lie in the pool in order, each one's indices and runs right after its vertices, so they only ever move down.
-		size_t indexAt = (size_t)((uint8_t*)c.indices - c.vertices), runAt = (size_t)((uint8_t*)c.runs - c.vertices), groundAt = (size_t)((uint8_t*)c.ground - c.vertices), size = groundAt + (((c.groundCount + c.washCount) * 2 + 15) & ~(size_t)15);
-		memmove(pool + used, c.vertices, size);
-		c.vertices = pool + used;
-		c.indices = (uint16_t*)(c.vertices + indexAt);
-		c.runs = (MeshRun*)(c.vertices + runAt);
-		c.ground = (uint16_t*)(c.vertices + groundAt);
-		c.wash = c.ground + c.groundCount;
-		used += size;
+		place[i] = 0xFFFF;
+		if (!chunk_touches(&c, minX, minY, maxX, maxY)) continue;
+		place[i] = (uint16_t)kept;
 		if (m->parts && kept != i) memmove(m->parts[kept], m->parts[i], sizeof(MeshParts));
 		m->chunks[kept++] = c;
 	}
 	m->chunkCount = kept;
-	m->pool = pool;
-	m->poolUsed = used;
-	m->objectCount = 0;
+	for (uint32_t i = 0; i < m->objectCount && m->objects; i++) {
+		MeshObject o = m->objects[i];
+		if ((o.chunk = place[o.chunk]) != 0xFFFF) m->objects[objects++] = o;
+	}
+	m->objectCount = objects;
+}
+
+// What mesh_build works in, 1.8 MB. It is taken once and kept: after many maps the free memory is in pieces, and blocks as large
+// as these may no longer be had although far more than that is free. So only one mesh can be built at a time.
+static struct {
+	uint8_t* vertices;
+	uint16_t* indices;
+	uint32_t* hash;
+	uint16_t* wash;
+	int16_t (*bounds)[MESH_CELL_PARTS][6];
+} work;
+
+#define WORK_HASH (HASH_SIZE * sizeof(uint32_t))
+#define WORK_VERTICES (((size_t)(MAX_VERTICES + 3) * MESH_VERTEX_SIZE + 7) & ~(size_t)7)
+#define WORK_INDICES ((sizeof(uint16_t) * (MAX_INDICES + 3) + 7) & ~(size_t)7)
+#define WORK_WASH ((sizeof(uint16_t) * MAX_WASH + 7) & ~(size_t)7)
+#define WORK_ALL (WORK_HASH + WORK_VERTICES + WORK_INDICES + WORK_WASH + sizeof(*work.bounds) * 16)
+
+int mesh_work_init(void) {
+	if (work.hash) return 0;
+	uint8_t* all = malloc(WORK_ALL);
+	if (!all) return -2;
+	work.hash = (uint32_t*)all;
+	work.vertices = all + WORK_HASH;
+	work.indices = (uint16_t*)(work.vertices + WORK_VERTICES);
+	work.wash = (uint16_t*)((uint8_t*)work.indices + WORK_INDICES);
+	work.bounds = (void*)((uint8_t*)work.wash + WORK_WASH);
+	return 0;
+}
+
+void* mesh_work_lend(size_t size) {
+	return size <= WORK_ALL && mesh_work_init() == 0 ? work.hash : NULL;
 }
 
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize) {
@@ -706,12 +850,14 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 	b.mesh = mesh;
 	b.scene = scene;
 	b.palette = palette;
-	b.vertices = malloc((size_t)(MAX_VERTICES + 3) * MESH_VERTEX_SIZE);
-	b.indices = malloc(sizeof(uint16_t) * (MAX_INDICES + 3));
-	b.hash = calloc(HASH_SIZE, sizeof(uint32_t));
-	b.wash = malloc(sizeof(uint16_t) * MAX_WASH);
 	int rc = -2;
-	if (!b.vertices || !b.indices || !b.hash || !b.wash) goto done;
+	if (!mesh->objects || !mesh->parts || mesh_work_init() != 0) goto done;
+	b.vertices = work.vertices;
+	b.indices = work.indices;
+	b.hash = work.hash;
+	b.wash = work.wash;
+	b.bounds = work.bounds;
+	memset(b.hash, 0, HASH_SIZE * sizeof(uint32_t));
 	rc = -1;
 	for (int sector = 0; sector < MESH_SECTOR_GRID * MESH_SECTOR_GRID; sector++) {
 		b.sector = sector;
@@ -737,7 +883,7 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 						else if (scene->tiles[level][x][y].ground) {
 							const SceneGround* g = scene->tiles[level][x][y].ground;
 							begin_object(&b);
-							add_entity(&b, g->entity, g->xFine, g->zFine, g->yFine);
+							add_entity(&b, g->entity, g->xFine, g->zFine - SCENE_GROUND_LIFT, g->yFine);
 							end_object(&b, level, x, y, 3, g->locId, 1, 1);
 						}
 					}
@@ -750,10 +896,6 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 	}
 	rc = 0;
 done:
-	free(b.vertices);
-	free(b.indices);
-	free(b.hash);
 	free(b.segments);
-	free(b.wash);
 	return rc;
 }
