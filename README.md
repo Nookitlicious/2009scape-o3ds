@@ -3,6 +3,8 @@
 # 2009scape 3DS
 
 An unofficial 2009scape client for the New Nintendo 3DS
+Please note, with the upcoming 1.4-beta, the 3dsx format will no longer be supported. Thank you to all 3dsx players.
+This is due to the app requiring 178MB memory mode.
 
 [Download](https://github.com/deathbygin/2009scape-3ds/releases) | [Report an issue](https://github.com/deathbygin/2009scape-3ds/issues) | [2009scape](https://2009scape.org) | [My projects](https://dbgdungeon.com) | [Ko-fi](https://ko-fi.com/deathbygin)
 
