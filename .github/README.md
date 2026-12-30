@@ -10,6 +10,8 @@ This page lists the changes being prepared for the version after 1.3.2-beta. The
 | [Cursor speed](#cursor-speed) | New setting | Finished and tried on a New 3DS XL |
 | [FPS limit](#fps-limit) | New setting | Finished and tried on a New 3DS XL |
 | [Map loading fixes](#map-loading-fixes) | Bug fix | Finished and tried on a New 3DS XL |
+| [Magic tab and stopped animations](#magic-tab-and-stopped-animations) | Bug fix | Finished, tried in the emulator only |
+| [Tab order with Rightpaw](#tab-order-with-rightpaw) | Bug fix | Finished, tried in the emulator only |
 | [Old 3DS version](#old-3ds-version) | Separate build | In progress, no date |
 
 ## New features and improvements
@@ -46,6 +48,15 @@ These came from looking into a report of the top screen turning white at the Gra
 - If nothing of the world is drawn for 2 seconds, the app writes the details to its log and builds the map again.
 
 If your screen still turns white, please send a report with the log.
+
+### Magic tab and stopped animations
+
+- Opening the Magic tab froze the game for a moment. It unpacked the same game data again for every spell. That data is now kept in memory once it has been read.
+- After a freeze like that, your character could stand still for about 9 seconds while mining. The mining itself went on, and only the animation stopped. The server asks for the animation again just as the last one ends, and the app ignored that if it had fallen slightly behind. It now plays the animation again. This helps with other long actions too.
+
+### Tab order with Rightpaw
+
+L and R now go through the tabs in the order you see them. With Rightpaw, Chat comes between the top row and the bottom row. Before, it always came last, which is only right for Leftpaw.
 
 ## Planned
 

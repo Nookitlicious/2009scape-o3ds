@@ -1123,14 +1123,15 @@ static u32 mouseKeys(u32 keys) {
 	return keys;
 }
 
-// L and R go through what can be pressed around the panel, from Map to Chat, and round again. It is a press on that tab.
+// L and R go through what can be pressed around the panel in the order it is seen, from Map along the top and then along
+// the bottom, and round again. Chat is before the bottom row with Rightpaw, and after it with Leftpaw. It is a press on that tab.
 static void tabStep(int step) {
 	if (!tabInFront()) return;
-	const int count = TAB_COUNT + 2;
-	int at = panelTab == TAB_MAP ? 0 : panelTab == TAB_CHAT ? count - 1 : panelTab + 1;
+	const int count = TAB_COUNT + 2, chat = prefs[PREF_LEFTPAW] ? count - 1 : 8; // 8 is after Map and the seven of the top row
+	int at = panelTab == TAB_MAP ? 0 : panelTab == TAB_CHAT ? chat : panelTab + 1 + (panelTab + 1 >= chat);
 	for (int i = 0; i < count; i++) {
 		at = (at + step + count) % count;
-		int tab = at == 0 ? TAB_MAP : at == count - 1 ? TAB_CHAT : at - 1;
+		int tab = at == 0 ? TAB_MAP : at == chat ? TAB_CHAT : at - 1 - (at > chat);
 		if (tab < TAB_COUNT && (tabToCome(tab) || net_component_hidden(&net, 548 << 16 | tabComponent(tab)) == 1)) continue;
 		if (tab < TAB_COUNT) pressTab(tab);
 		else panelTab = tab;

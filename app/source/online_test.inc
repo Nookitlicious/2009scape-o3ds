@@ -4683,6 +4683,8 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "paws") == 0) ok = pawsTest();
 	if (strcmp(testFocus, "cancel") == 0) ok = cancelTest();
 	if (strcmp(testFocus, "tips") == 0) ok = tipsTest();
+	if (strcmp(testFocus, "mine") == 0) ok = mineTest();
+	if (strcmp(testFocus, "magic") == 0) ok = magicTabTest();
 	if (strcmp(testFocus, "bind") == 0) ok = bindTest();
 	if (strcmp(testFocus, "feedback") == 0) ok = feedbackTest();
 	if (strcmp(testFocus, "ground") == 0) ok = groundFocusTest();

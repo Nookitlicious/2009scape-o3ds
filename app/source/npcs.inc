@@ -529,6 +529,22 @@ static void entitySound(const NetNpc* n, const SeqDef* s, int frame) {
 	seqSound(s, frame, n->viewX, n->viewY, n == &net.self);
 }
 
+// The server asks for a long action again at about the time it ends: a swing of a pickaxe takes 8.8 seconds, and it is asked
+// for every 9. The original does nothing with that while the last one is still playing, and once the game is a moment behind,
+// after a slow frame or a late message, they stand still for all of the next one. So one that comes this near the
+// end counts, and plays once more after it.
+#define SEQ_AGAIN_CYCLES 50
+
+static bool seqNearlyOver(const NetNpc* n, const SeqDef* s) {
+	if (s->replaycount != 1 || !s->frames || n->seqDelay > 0) return false;
+	int left = -n->seqClock, all = 0;
+	for (int i = 0; i < s->frameCount; i++) {
+		all += s->delays[i];
+		if (i >= n->seqFrame) left += s->delays[i];
+	}
+	return left <= SEQ_AGAIN_CYCLES && left <= all / 2; // a short one that has hardly begun is not asked for twice
+}
+
 static void startSeq(NetNpc* n, int id, int delay) {
 	const SeqDef* next = id == -1 ? NULL : anim_get_seq(id);
 	if (n->seqId == id && id != -1) {
@@ -540,6 +556,7 @@ static void startSeq(NetNpc* n, int id, int delay) {
 			entitySound(n, next, 0);
 		} else if (next && next->exactmove == 2) {
 			n->seqReplay = 0;
+			n->seqAgain = seqNearlyOver(n, next);
 		}
 		return;
 	}
@@ -550,6 +567,7 @@ static void startSeq(NetNpc* n, int id, int delay) {
 		n->seqClock = 0;
 		n->seqReplay = 0;
 		n->seqDelay = delay;
+		n->seqAgain = 0;
 		n->actionSteps = n->pathCount;
 		entitySound(n, next, 0);
 	}
@@ -593,7 +611,10 @@ static void tickAnimations(NetNpc* n) {
 				n->seqFrame++;
 				entitySound(n, s, n->seqFrame);
 			}
-			if (n->seqFrame >= s->frameCount) {
+			if (n->seqFrame >= s->frameCount && n->seqAgain) {
+				n->seqAgain = n->seqFrame = 0;
+				entitySound(n, s, 0);
+			} else if (n->seqFrame >= s->frameCount) {
 				n->seqFrame -= s->replayoff;
 				n->seqReplay++;
 				if (n->seqReplay >= s->replaycount || n->seqFrame < 0 || n->seqFrame >= s->frameCount) n->seqId = -1;

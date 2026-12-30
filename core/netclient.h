@@ -192,6 +192,7 @@ typedef struct {
 	uint8_t hasModel;
 	uint64_t modelKey;
 	int seqId, seqDelay, seqFrame, seqClock, seqReplay;
+	int seqAgain; // asked for again just before its end, so it plays once more
 	int moveSeq, moveFrame, moveClock;
 	int turnCounter;
 	int slideClock, slideHold; // slideClock is 0 when not being moved, and slideHold counts down after it

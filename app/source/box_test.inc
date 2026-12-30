@@ -453,6 +453,21 @@ static bool pawsTest(void) {
 	bool tabs = order && steps == TAB_COUNT + 2 && seen == (1 << (TAB_COUNT + 2)) - 1 && zoom == near;
 	handleInput(0, KEY_DUP, NO_TOUCH, NO_PAD);
 	tabs = tabs && zoom < near;
+	// Chat comes where it is seen: at the left of the bottom row with Rightpaw, and at its right with Leftpaw.
+	const int paw = prefs[PREF_LEFTPAW];
+	for (int leftpaw = 0; leftpaw < 2; leftpaw++) {
+		prefs[PREF_LEFTPAW] = leftpaw;
+		panelTab = TAB_MAP;
+		fprintf(testOut, "paws order leftpaw=%d:", leftpaw);
+		for (int i = 0; i < TAB_COUNT + 2; i++) {
+			int wanted = i == 0 ? TAB_MAP : leftpaw ? (i == TAB_COUNT + 1 ? TAB_CHAT : i - 1) : i == 8 ? TAB_CHAT : i < 8 ? i - 1 : i - 2;
+			fprintf(testOut, " %d", panelTab);
+			tabs = tabs && panelTab == wanted;
+			padKey(KEY_R);
+		}
+		fprintf(testOut, "\n");
+	}
+	prefs[PREF_LEFTPAW] = paw;
 	fprintf(testOut, "paws hid=%d kept=%d tabs=%d steps=%d seen=%x order=%d\n", hid, kept, tabs, steps, seen, order);
 
 	openControls();
@@ -779,4 +794,82 @@ static bool tipsTest(void) {
 	hover = hover && rested && pressed && left;
 	fprintf(testOut, "tips prayer=%d styles=%d tapped=%d hover=%d\n", prayer, styles, tapped, hover);
 	return prayer && styles && tapped && hover;
+}
+
+// Mining goes on while the tabs are gone through, and is seen to, and no tab holds a frame up for long. The time that goes by
+// is the true one here, since what is looked for is the game falling behind the server.
+static long mineFrame(u32 down) {
+	static u64 last = 0;
+	static double frameMs = 16.7;
+	u64 now = svcGetSystemTick();
+	if (last) frameMs = (now - last) / (double)CPU_TICKS_PER_MSEC;
+	last = now;
+	if (frameMs > 5000) frameMs = 16.7; // the first of a new round
+	handleInput(down, down, NO_TOUCH, NO_PAD);
+	frameTick(frameMs, testScene);
+	return (long)frameMs;
+}
+
+static bool mineTest(void) {
+	if (gameOnBottom) swapScreens();
+	net_command(&net, "empty");
+	gameFrames(700);
+	net_command(&net, "setlevel mining 99");
+	gameFrames(700);
+	net_command(&net, "setlevel attack 99");
+	gameFrames(700);
+	net_command(&net, "item 1275 1");
+	gameFrames(1300);
+	int slot = findInBag(1275);
+	if (slot >= 0) net_item_action(&net, 1, BAG_INTERFACE, 1275, slot); // worn, so that emptying the bag leaves it
+	gameFrames(1300);
+	net_command(&net, "tele 2911 4832 0");
+	gameFrames(14000);
+	int rock = -1, best = 1 << 30;
+	for (int i = 0; i < pickCount; i++) {
+		const PickObject* p = &pickList[i];
+		int dx = p->tileX - net.localX, dy = p->tileY - net.localY;
+		if (p->id != 2491 || p->hidden || dx * dx + dy * dy >= best) continue;
+		best = dx * dx + dy * dy;
+		rock = i;
+	}
+	if (rock < 0) {
+		fprintf(testOut, "mine no rock at %d,%d objects=%d\n", net_world_x(&net), net_world_y(&net), pickCount);
+		return false;
+	}
+	const PickObject* p = &pickList[rock];
+	net_loc_action(&net, 0, p->id, (net.zoneX - 6) * 8 + p->tileX, (net.zoneY - 6) * 8 + p->tileY);
+	bool ok = true;
+	int round = 0;
+	panelTab = TAB_WORN;
+	// The first 30 seconds are for getting there and for all of it to load. L and R go to Prayer, Magic, and back again, and then all the way round.
+	for (int k = 0; k < 26; k++) {
+		int xp = net.skillXp[14], still = 0, frames = 0;
+		long worst = 0, stuck = 0, start = nowMs(), length = k == 0 ? 30000 : 9500, moved = start;
+		int seq = -2, frame = -2;
+		u32 key = k == 0 ? 0 : k < 8 ? (k & 1 ? KEY_R : KEY_L) : KEY_R;
+		if (k == 1) {
+			mineFrame(KEY_R);
+			mineFrame(0);
+		}
+		while ((u32)nowMs() - (u32)start < (u32)length && aptMainLoop()) {
+			long took = mineFrame(frames == 0 ? key : 0);
+			if (frames > 0 && took > worst) worst = took; // each is told of the frame before it
+			frames++;
+			if (net.self.seqId == -1) still++;
+			if (net.self.seqId != seq || net.self.seqFrame != frame) moved = nowMs();
+			seq = net.self.seqId;
+			frame = net.self.seqFrame;
+			long stood = (u32)nowMs() - (u32)moved;
+			if (stood > stuck) stuck = stood;
+			if (frames == 200) net_command(&net, "empty"); // the bag fills up in no time
+		}
+		bool mined = net.skillXp[14] > xp, good = mined && (k == 0 || (worst < 900 && stuck < 1500));
+		ok = ok && good;
+		round += good;
+		fprintf(testOut, "mine %d tab=%d good=%d xp=+%d frames=%d still=%d stood_ms=%ld worst_frame=%ld\n", k, panelTab, good, net.skillXp[14] - xp, frames, still, stuck, worst);
+		fflush(testOut);
+	}
+	fprintf(testOut, "mine good=%d of 26\n", round);
+	return ok;
 }

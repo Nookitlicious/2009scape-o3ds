@@ -535,10 +535,26 @@ int cs2_height(const IfaceComponent* c) {
 
 // ---- the interpreter ----
 
+// The parameters and the structs stay unpacked once they are needed. The spell book asks for hundreds of them each time it
+// opens, and unpacking the whole group for every one held the game up for over a second.
+static struct {
+	uint32_t group;
+	Js5Buffer data;
+} keptConfigs[2] = {{11, {0, 0}}, {26, {0, 0}}};
+
 // Reads one file of the config archive.
 static int read_config(uint32_t group, uint32_t id, Js5Buffer* file) {
+	if (js5_load_index(cache, 2) != 0) return -1;
+	for (int i = 0; i < 2; i++) {
+		if (keptConfigs[i].group != group) continue;
+		if (!keptConfigs[i].data.data && js5_read_group(cache, 2, group, NULL, &keptConfigs[i].data) != 0) {
+			keptConfigs[i].data = (Js5Buffer){0, 0};
+			return -1;
+		}
+		return js5_group_file(&cache->index[2], group, &keptConfigs[i].data, id, file);
+	}
 	Js5Buffer data = {0, 0};
-	if (js5_load_index(cache, 2) != 0 || js5_read_group(cache, 2, group, NULL, &data) != 0) return -1;
+	if (js5_read_group(cache, 2, group, NULL, &data) != 0) return -1;
 	int rc = js5_group_file(&cache->index[2], group, &data, id, file);
 	free(data.data);
 	return rc;
