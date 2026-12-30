@@ -50,6 +50,13 @@ u32 __ctru_heap_size = 56 * 1024 * 1024;
 #define CMDBUF_SIZE 0x80000
 #define CMDBUF_LIMIT 0.85f
 
+// How full it is at this moment, from 0 to 1, while a frame is made. The one in citro3d only counts when a frame is split or
+// ended, so in between it says how full it was some time before.
+static float commandsUsed(void) {
+	const u32 all = CMDBUF_SIZE / 4;
+	return (float)(all - gpuCmdBufSize + gpuCmdBufOffset) / (float)all;
+}
+
 #define SKY_NEAR 0.5f // the planes of the projection, in tiles
 #define SKY_FAR 90.0f
 #define MAX_CHUNKS MESH_MAX_CHUNKS
@@ -104,8 +111,8 @@ static int sceneIndex = 0, radiusIndex = 2, modeIndex = 0;
 static int uLoc_mvp;
 static shaderProgram_s gameProgram;
 static C3D_Mtx modelScale;
-static u32 trisSubmitted, drawCalls;
-static float cmdPeak = 0;
+static u32 trisSubmitted, trisOfMap, drawCalls;
+static float cmdPeak = 0, commandsLast = 0;
 static u32 drawCallsPeak = 0;
 static long cmdFramesCut = 0;
 static char statusLine[96] = "";
@@ -256,6 +263,8 @@ static void updateHead(void);
 static void resetHead(void);
 static void applyPoolResets(void);
 static void poseAhead(void);
+static void watchTick(bool sceneReady);
+static bool watchTestLost;
 static void waitForGpu(void);
 static void changesStep(void);
 static bool gpuResting = false; // a picture has been begun, and nothing is drawn in it yet
@@ -341,6 +350,10 @@ static bool journalActive(void);
 static bool pressList(int x, int y, int width);
 static bool listTouchBegin(int x, int y, int width);
 static bool listTouching(void);
+static bool panelTipTouchBegin(int x, int y);
+static bool panelTipTouching(void);
+static void panelTipCancel(void);
+static void handlePanelTipTouch(u32 held, touchPosition touch);
 static void listTouchCancel(void);
 static void handleListTouch(u32 held, touchPosition touch);
 static int statsPlaceAt(int px, int py, int width);
@@ -413,7 +426,7 @@ static void drawTexturedMap(int stream) {
 	const bool water = waterShown();
 	for (u32 i = 0; i < chunkCount; i++) {
 		const Chunk* c = &chunks[i];
-		if (!c->seen || !c->runCount || C3D_GetCmdBufUsage() > CMDBUF_LIMIT) continue;
+		if (!c->seen || !c->runCount || commandsUsed() > CMDBUF_LIMIT) continue;
 		drawRun.chunk = c;
 		drawRun.bound = false;
 		lampsForSquare((int)i);
@@ -535,6 +548,7 @@ static void chooseScene(void) {
 	for (u32 i = 0; i < chunkCount; i++) {
 		Chunk* c = &chunks[i];
 		c->seen = 0;
+		if (watchTestLost) continue;
 		bool sidesKnown = false;
 		for (int u = 0; u < 16; u++) {
 			bool visible = false;
@@ -593,7 +607,7 @@ static void drawScene(void) {
 	for (u32 i = 0; i < chunkCount; i++) {
 		Chunk* c = &chunks[i];
 		if (!c->seen) continue;
-		if (C3D_GetCmdBufUsage() > CMDBUF_LIMIT) {
+		if (commandsUsed() > CMDBUF_LIMIT) {
 			cut = true;
 			break;
 		}
@@ -619,6 +633,7 @@ static void drawScene(void) {
 		}
 		drawRunEnd();
 	}
+	trisOfMap = trisSubmitted; // before anyone on it is drawn
 	lampsNone();
 	drawBottom();
 	drawWater();
@@ -626,7 +641,7 @@ static void drawScene(void) {
 	for (int i = 0; i < dynamicCount; i++) {
 		const DynamicObject* d = &dynamicObjects[i];
 		if (d->vertexCount == 0 || d->moving || roofHides(d->level, d->x, d->y)) continue;
-		if (C3D_GetCmdBufUsage() > CMDBUF_LIMIT) {
+		if (commandsUsed() > CMDBUF_LIMIT) {
 			cut = true;
 			break;
 		}
@@ -645,7 +660,8 @@ static void drawScene(void) {
 	worldLightEnd();
 	drawTextOverlay();
 	drawGameCursor();
-	float used = C3D_GetCmdBufUsage();
+	float used = commandsUsed();
+	commandsLast = used;
 	if (used > cmdPeak) cmdPeak = used;
 	if (drawCalls > drawCallsPeak) drawCallsPeak = drawCalls;
 	if (cut || used > CMDBUF_LIMIT) cmdFramesCut++;
@@ -767,6 +783,25 @@ static void benchFrame(double frameMs) {
 #define FB_BYTES (240 * 400 * 3)
 #define AUTOTEST_DIR "sdmc:/3ds/rs3ds/"
 
+// Keeps to the most frames a second that the player chose. The screens show 60, so it counts their refreshes: a frame is due
+// every 60 / limit of them, and what is left of a refresh is carried on to the next. Beginning a frame waits for one refresh
+// more, so this stops one short. It comes right before that, so that the time a frame takes to prepare counts as well.
+static void limitFrames(void) {
+	static s64 due = 0; // in parts of a refresh, of which there are as many as the limit
+	static int dueFor = 0;
+	const int limit = prefs[PREF_FPS];
+	if (limit < FPS_LEAST || limit >= FPS_MOST || bench.running) {
+		dueFor = 0;
+		return;
+	}
+	s64 now = (s64)C3D_FrameCounter(0) * limit;
+	if (dueFor != limit) due = now;
+	dueFor = limit;
+	due += FPS_MOST;
+	if (due <= now) due = now + limit; // too late for it: go on from here, without hurrying to catch up
+	while (((s64)C3D_FrameCounter(0) + 1) * limit < due) gspWaitForVBlank();
+}
+
 static void renderGame(bool sceneReady) {
 	C3D_RenderTarget* target = gameOnBottom ? targetBottom : targetTop;
 	texturesStep();
@@ -774,6 +809,7 @@ static void renderGame(bool sceneReady) {
 		chooseScene();
 		poseAhead();
 	}
+	limitFrames();
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 	gpuResting = true;
 	if (settleStuck) mapSettle(true);
@@ -913,6 +949,7 @@ end:
 #include "quests.inc"
 #include "social.inc"
 #include "tabs.inc"
+#include "paneltip.inc"
 #include "summon.inc"
 #include "menu.inc"
 #include "quit.inc"
@@ -938,6 +975,7 @@ static bool textureHasHoles(int id);
 #include "textures.inc"
 #include "shadows.inc"
 #include "online.inc"
+#include "watch.inc"
 
 // One frame of everything except input.
 #ifdef RS3DS_SLOW_PANEL
@@ -990,7 +1028,11 @@ static void frameTick(double frameMs, bool* sceneReady) {
 		changesStep();
 		gspWaitForVBlank();
 	}
-	else renderGame(*sceneReady);
+	else {
+		if (watchRebuild && *sceneReady) *sceneReady = watchRepair();
+		renderGame(*sceneReady);
+		watchTick(*sceneReady);
+	}
 	hudFrameMs = frameMs;
 	// Dragging and rotating ask for a redraw on every frame. Swapping this screen that often, on top of what
 	// the GPU is doing for the other one, is a suspect for the glitching seen on real hardware.
@@ -1183,6 +1225,7 @@ int main(int argc, char** argv) {
 		padSettle(&pad);
 		bool asking;
 		if (quitInput(down, touch, &asking)) break;
+		inputFrameMs = frameMs;
 		if (!bench.running && !asking) handleInput(down, held, touch, pad);
 		idleTick(held != 0 || down != 0 || pad.dx || pad.dy);
 

@@ -94,6 +94,10 @@ static inline int mesh_floor(const TerrainScene* t, int level, int x, int y) {
 	return level > 0 && t->flags[1][x][y] & 2 ? level - 1 : level;
 }
 
+// Takes the memory mesh_build works in, which it otherwise does itself the first time. Returns 0, or -2 if there is not enough.
+int mesh_work_init(void);
+// The same memory for something else, until the next mesh_build. NULL if there is not enough.
+void* mesh_work_lend(size_t size);
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize);
 
 // Called by the thread that builds a mesh when its pool is full. It returns 1 once there is more, for which it may have

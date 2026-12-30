@@ -551,6 +551,7 @@ static void cursorFollow(void) {
 static bool menuOpen;
 static bool menuOverGame(void);
 static void menuDraw(u8* fb);
+static void drawPanelTip(u8* fb, int width);
 
 static void panelPresent(void) {
 	gfxScreen_t screen = panelScreen();
@@ -558,6 +559,7 @@ static void panelPresent(void) {
 	u8* fb = gfxGetFramebuffer(screen, GFX_LEFT, NULL, NULL);
 	drawPanel(fb, width);
 	if (menuOpen && !menuOverGame()) menuDraw(fb);
+	else drawPanelTip(fb, width);
 	arrowOn = NULL;
 	if (gameOnBottom) arrowPut(fb);
 	GSPGPU_FlushDataCache(fb, (u32)(width * SCREEN_H * 3));

@@ -17,7 +17,7 @@
 #define MAP_ROOM_ALWAYS_ENOUGH (34u * 1024 * 1024) // the largest map in the game is 33.4 MB
 #define MAP_SETTLE_BYTES (768u * 1024) // of a map that move down in one frame
 #define MAP_RESTING_BYTES (384u * 1024) // and while the GPU waits for it
-#define MAP_HEAP_BUSY (17u * 1024 * 1024) // the builder needs up to 35 MB of the 56, holes included, so above this animations out of use are dropped first
+#define MAP_HEAP_BUSY (17u * 1024 * 1024) // the builder needs up to 24 MB of the 56, so above this animations out of use are dropped first
 #define MAP_NO_MEMORY -31
 #define ANIMS_KEPT_MS 30000 // the others would only be read again, when there is the least room for it
 
@@ -46,6 +46,7 @@ typedef struct {
 	size_t poolSize;
 	WorldTiming timing;
 	long minimapMs, meshMs, totalMs, heapKb, heapTopKb;
+	long heapFreeKb, heapLargestKb; // in all, and in one piece, which is only looked at when it failed
 	int rc, core;
 	volatile int done;
 } MapJob;
@@ -79,6 +80,9 @@ static u32 settleChunk;
 static size_t settleUsed;
 static bool settleStuck = false; // the next chunk can only be moved while the GPU rests
 static bool mapTestFail = false; // for the self-test: the next build says it ran out of room
+static bool mapTestFailBoth = false; // and so does the second try
+static long mapFailedAt = 0; // when the game was left without a map, or 0
+#define MAP_RETRY_MS 5000
 static long mapStartedAt = 0, mapTrimMs = 0, mapFrameMaxAt = 0;
 static long mapUsualMs = 8000; // what the last map took, for a guess at the next
 static u32 mapPausedAt = 0; // when the last loading pause ended
@@ -165,7 +169,7 @@ static bool mapLoadInit(void) {
 	mapImage = calloc(MAP_TILES_PX * MAP_TILES_PX, sizeof(u16));
 	if (!mapJob || !pickList || !mapImage) return false;
 	mapJob->picks = malloc(sizeof(PickObject) * MAX_PICK_OBJECTS);
-	return roofInit() && mapJob->picks;
+	return roofInit() && mapJob->picks && mesh_work_init() == 0 && terrain_reserve() == 0;
 }
 
 static int loadingStep = 0;
@@ -180,6 +184,19 @@ static bool mapRoomWait(void) {
 	}
 	__dmb();
 	return true;
+}
+
+// The largest block that could be had now, which can be far less than all that is free.
+static long heapLargestKb(void) {
+	size_t least = 0, most = __ctru_heap_size;
+	while (most - least > 4096) {
+		const size_t middle = (least + most) / 2;
+		void* volatile p = malloc(middle); // or the compiler leaves it out
+		free(p);
+		if (p) least = middle;
+		else most = middle;
+	}
+	return (long)(least >> 10);
 }
 
 // Runs on either core. It touches nothing the game is using: only the job, the cache behind its lock, and free pool.
@@ -219,6 +236,8 @@ static void mapJobRun(MapJob* job) {
 	struct mallinfo info = mallinfo();
 	job->heapKb = (long)(info.uordblks >> 10);
 	job->heapTopKb = (long)(info.arena >> 10); // the most the heap has ever grown to
+	job->heapFreeKb = (long)((__ctru_heap_size - (size_t)info.arena + (size_t)info.fordblks) >> 10);
+	job->heapLargestKb = job->rc == 0 || job->rc == WORLD_CANCELLED ? 0 : heapLargestKb();
 	job->soundCount = job->scene.soundCount;
 	job->sounds = job->scene.sounds; // taken over, for the game to pick up
 	job->scene.sounds = NULL;
@@ -235,6 +254,7 @@ static void mapLog(const MapJob* job) {
 	char how[24] = "built";
 	if (job->rc) snprintf(how, sizeof(how), "FAILED %d", job->rc);
 	logLine("map %d,%d%s: %s, %ld ms, %.1f MB, heap %ld KB", job->zoneX, job->zoneY, job->inPieces ? " (private)" : "", how, job->totalMs, job->mesh.poolUsed / 1048576.0, job->heapKb);
+	if (job->rc && job->rc != WORLD_CANCELLED) logLine(" heap free %ld KB, the largest piece %ld KB, room for the map %lu KB", job->heapFreeKb, job->heapLargestKb, (unsigned long)(job->poolSize >> 10));
 }
 
 // The builder has filled what was left of the pool. Rather than give up, it waits while the game cuts more from the old map.
@@ -444,6 +464,8 @@ static bool loadZone(int zoneX, int zoneY, const int32_t (*keys)[4], int keyCoun
 	if (mapJob->rc != 0) {
 		audioMakeRoom();
 		mapJobRun(mapJob);
+		if (mapTestFailBoth) mapJob->rc = -99;
+		mapTestFailBoth = false;
 		audioResume();
 		mapLog(mapJob);
 	}
@@ -509,13 +531,17 @@ static bool mapSameLand(void) {
 #define WAY_LEAST 3 // tiles in the 2.4 s these cover. Someone walking does 4
 static int wayX = 0, wayY = 0;
 static bool wayFast = false; // faster than anyone walks
+static bool wayJumped = false; // they were put somewhere else, and have not been seen on the map since
 
 static void wayUpdate(void) {
 	static int x[WAY_POINTS], y[WAY_POINTS], count = 0;
 	static u32 since = 0;
 	int nowX = net_world_x(&net), nowY = net_world_y(&net);
 	if (count && abs(nowX - x[0]) <= 8 && abs(nowY - y[0]) <= 8 && (u32)nowMs() - since < WAY_EVERY_MS) return;
-	if (count && (abs(nowX - x[0]) > 8 || abs(nowY - y[0]) > 8)) count = 0; // a teleport
+	if (count && (abs(nowX - x[0]) > 8 || abs(nowY - y[0]) > 8)) { // a teleport
+		count = 0;
+		wayJumped = true;
+	}
 	since = (u32)nowMs();
 	memmove(x + 1, x, sizeof(x) - sizeof(x[0]));
 	memmove(y + 1, y, sizeof(y) - sizeof(y[0]));
@@ -559,6 +585,17 @@ static bool mapReaches(int x, int y, int minX, int minY, int maxX, int maxY, int
 static bool mapHasPlayer(void) {
 	int x = net.localX + (net.zoneX - mapZoneX) * 8, y = net.localY + (net.zoneY - mapZoneY) * 8;
 	return mapLoaded && x >= keptMinX && y >= keptMinY && x <= keptMaxX && y <= keptMaxY;
+}
+
+// Whether they were put outside it, with no map on the way that has them on it. A short teleport stays inside the server's area,
+// so the server names no new one, but the part of the map it leads to may have been cut away for the next map. Someone who runs
+// off the end of the land is not lost: the next map is nearly there, and to begin again would only take longer.
+static bool mapPlayerLost(void) {
+	if (mapHasPlayer()) wayJumped = false;
+	if (!wayJumped) return false;
+	if (!mapThread || mapDropping || (mapJob->done && mapJob->rc != 0)) return true;
+	const int x = net_world_x(&net) - (mapJob->zoneX - 6) * 8, y = net_world_y(&net) - (mapJob->zoneY - 6) * 8, least = RADII[radiusIndex], last = SCENE_SIZE - 1;
+	return x < least || y < least || last - x < least || last - y < least;
 }
 
 // Moves the map on screen to the start of the pool a little at a time, so that the next can be built behind it without a pause.
@@ -754,6 +791,22 @@ static bool mapEnterArea(void) {
 	return true;
 }
 
+// Which map to build next for someone at this place on the one on screen. Returns false if it would reach no further than that.
+static bool mapChooseNext(int x, int y, int* nextX, int* nextY) {
+	// Its middle is ahead of the player, as far as leaves enough behind them.
+	int hereX = net.zoneX - 6 + (net.localX >> 3), hereY = net.zoneY - 6 + (net.localY >> 3), step = RADII[radiusIndex] > 25 || (RADII[radiusIndex] > 20 && !mapRunning()) ? 2 : 3;
+	while (step > 0 && !world_can_read(&world, hereX + wayX * step, hereY + wayY * step)) step--;
+	*nextX = hereX + wayX * step;
+	*nextY = hereY + wayY * step;
+	if (!world_can_read(&world, *nextX, *nextY)) { // only the server knows how to read what is here
+		*nextX = net.zoneX;
+		*nextY = net.zoneY;
+	}
+	int thenX = net_world_x(&net) - (*nextX - 6) * 8, thenY = net_world_y(&net) - (*nextY - 6) * 8, last = SCENE_SIZE - 1;
+	return (x - keptMinX < mapNeeded(-wayX) && thenX >= x - keptMinX + MAP_GAIN) || (keptMaxX - x < mapNeeded(wayX) && last - thenX >= keptMaxX - x + MAP_GAIN) ||
+		(y - keptMinY < mapNeeded(-wayY) && thenY >= y - keptMinY + MAP_GAIN) || (keptMaxY - y < mapNeeded(wayY) && last - thenY >= keptMaxY - y + MAP_GAIN);
+}
+
 // Called every frame. Begins the next map if the one on screen will not do for much longer. Returns false if that could not
 // be done, and the player needs it.
 static bool mapLookAhead(void) {
@@ -762,6 +815,10 @@ static bool mapLookAhead(void) {
 	mapGiveRoom();
 	mapSettle(false);
 	if (mapInPieces || net.inPieces || net.zoneX != coordZoneX || net.zoneY != coordZoneY) return true;
+	if (mapPlayerLost()) {
+		logLine("moved off the map at %d,%d, map %d,%d", net_world_x(&net), net_world_y(&net), mapZoneX, mapZoneY);
+		return false; // everything waits for a new one, as after a long teleport
+	}
 	if (mapDropping) return true;
 	if (mapThread) {
 		int now, then;
@@ -772,6 +829,10 @@ static bool mapLookAhead(void) {
 		} else if (still || (then >= now && (mapTurned || mapWorthFinishing(now)))) {
 			return true;
 		}
+		// Someone who turned round near the end of the land still needs it. To drop it would only begin the same one again.
+		int x = net.localX + mapShiftX, y = net.localY + mapShiftY, zoneX, zoneY;
+		if (!mapReaches(x, y, keptMinX, keptMinY, keptMaxX, keptMaxY, wayX, wayY) && mapChooseNext(x, y, &zoneX, &zoneY) &&
+			zoneX == mapJob->zoneX && zoneY == mapJob->zoneY) return true;
 		mapDrop(); // it is for where the player was going before
 		mapTurned = true;
 		return true;
@@ -783,18 +844,8 @@ static bool mapLookAhead(void) {
 	}
 	if (mapRefusedAt == net.rebuilds && !mapAsked) return true;
 	if (!wayX && !wayY && !mapAsked && (u32)nowMs() - mapPausedAt < MAP_ARRIVE_MS) return true;
-	// Its middle is ahead of the player, as far as leaves enough behind them.
-	int hereX = net.zoneX - 6 + (net.localX >> 3), hereY = net.zoneY - 6 + (net.localY >> 3), step = RADII[radiusIndex] > 25 || (RADII[radiusIndex] > 20 && !mapRunning()) ? 2 : 3;
-	while (step > 0 && !world_can_read(&world, hereX + wayX * step, hereY + wayY * step)) step--;
-	int zoneX = hereX + wayX * step, zoneY = hereY + wayY * step;
-	if (!world_can_read(&world, zoneX, zoneY)) { // only the server knows how to read what is here
-		zoneX = net.zoneX;
-		zoneY = net.zoneY;
-	}
-	int thenX = net_world_x(&net) - (zoneX - 6) * 8, thenY = net_world_y(&net) - (zoneY - 6) * 8, last = SCENE_SIZE - 1;
-	bool gain = (x - keptMinX < mapNeeded(-wayX) && thenX >= x - keptMinX + MAP_GAIN) || (keptMaxX - x < mapNeeded(wayX) && last - thenX >= keptMaxX - x + MAP_GAIN) ||
-		(y - keptMinY < mapNeeded(-wayY) && thenY >= y - keptMinY + MAP_GAIN) || (keptMaxY - y < mapNeeded(wayY) && last - thenY >= keptMaxY - y + MAP_GAIN);
-	if (!gain) {
+	int zoneX, zoneY;
+	if (!mapChooseNext(x, y, &zoneX, &zoneY)) {
 		mapAsked = false;
 		return true;
 	}
@@ -876,6 +927,7 @@ static void mapForget(void) {
 	changesDue = false;
 	mapAsked = settling = settleStuck = mapRoomComes = false;
 	mapRefusedAt = -1;
+	mapFailedAt = 0;
 	mapLoaded = false;
 	mapShiftX = mapShiftY = 0;
 }

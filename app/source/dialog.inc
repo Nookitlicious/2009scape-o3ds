@@ -554,6 +554,17 @@ static void dialogSend(int index) {
 	panelDirty = true;
 }
 
+// Only a few can be closed. The rest are waiting for an answer.
+static void closeDialog(void) {
+	for (int i = 0; i < dialogRowCount; i++) {
+		if (dialogRows[i].component == -1) continue;
+		int index = dialogRows[i].component & 0xFFFF;
+		if (strcmp(dialogOp(&dialogIface.components[index]), "Close") != 0) continue;
+		dialogSend(index);
+		return;
+	}
+}
+
 static bool pressDialog(int x, int y) {
 	if (!dialogActive()) return false;
 	for (int i = 0; i < dialogRowCount; i++) {

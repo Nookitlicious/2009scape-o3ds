@@ -549,8 +549,8 @@ static void add_entity(Builder* b, const SceneEntity* e, int wx, int wy, int wz)
 	const SceneBase* m = e->base;
 	const TerrainTypes* types = b->scene->types;
 	for (int i = 0; i < m->triangleCount; i++) {
-		if (e->fc[i] == -2) continue;
-		const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = e->fc[i] == -1, light[3] = {e->fa[i], flat ? e->fa[i] : e->fb[i], flat ? e->fa[i] : e->fc[i]};
+		if (e->fc[i] == FACE_HIDDEN) continue;
+		const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = e->fc[i] == FACE_FLAT, light[3] = {e->fa[i], flat ? e->fa[i] : e->fb[i], flat ? e->fa[i] : e->fc[i]};
 		int alpha = m->alpha ? 255 - (m->alpha[i] & 0xFF) : 255, texture = e->textures && e->textures[i] != -1 ? (uint16_t)e->textures[i] : -1;
 		int drawn = texture;
 		if (b->direct) {
@@ -699,13 +699,13 @@ int mesh_index_model(const ModelSource* scene, const uint32_t* palette, const Sc
 		b.only = b.pieces[piece].texture;
 		b.pieces[piece].start = written;
 		for (int i = 0; i < m->triangleCount; i++) {
-			if (m->fc[i] == -2) continue;
+			if (m->fc[i] == FACE_HIDDEN) continue;
 			int texture = m->litTextures && m->litTextures[i] != -1 ? (uint16_t)m->litTextures[i] : -1, drawn = pieces ? texture : -1;
 			if (drawn < 0 ? b.only != -1 : !wanted(&b, texture)) {
 				if (drawn < 0 || b.only != -1 || known_piece(&b, texture)) continue;
 				drawn = -1;
 			}
-			const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = m->fc[i] == -1, light[3] = {m->fa[i], flat ? m->fa[i] : m->fb[i], flat ? m->fa[i] : m->fc[i]};
+			const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = m->fc[i] == FACE_FLAT, light[3] = {m->fa[i], flat ? m->fa[i] : m->fb[i], flat ? m->fa[i] : m->fc[i]};
 			int bone = cornerBone && m->triangleBones ? labels ? labels[m->triangleBones[i] & 0xFF] : m->triangleBones[i] & 0xFF : 0, alpha = m->alpha ? 255 - (m->alpha[i] & 0xFF) : 255;
 			Corner c[3];
 			for (int k = 0; k < 3; k++) {
@@ -805,6 +805,38 @@ void mesh_drop(Mesh* m, int minX, int minY, int maxX, int maxY) {
 	m->objectCount = objects;
 }
 
+// What mesh_build works in, 1.8 MB. It is taken once and kept: after many maps the free memory is in pieces, and blocks as large
+// as these may no longer be had although far more than that is free. So only one mesh can be built at a time.
+static struct {
+	uint8_t* vertices;
+	uint16_t* indices;
+	uint32_t* hash;
+	uint16_t* wash;
+	int16_t (*bounds)[MESH_CELL_PARTS][6];
+} work;
+
+#define WORK_HASH (HASH_SIZE * sizeof(uint32_t))
+#define WORK_VERTICES (((size_t)(MAX_VERTICES + 3) * MESH_VERTEX_SIZE + 7) & ~(size_t)7)
+#define WORK_INDICES ((sizeof(uint16_t) * (MAX_INDICES + 3) + 7) & ~(size_t)7)
+#define WORK_WASH ((sizeof(uint16_t) * MAX_WASH + 7) & ~(size_t)7)
+#define WORK_ALL (WORK_HASH + WORK_VERTICES + WORK_INDICES + WORK_WASH + sizeof(*work.bounds) * 16)
+
+int mesh_work_init(void) {
+	if (work.hash) return 0;
+	uint8_t* all = malloc(WORK_ALL);
+	if (!all) return -2;
+	work.hash = (uint32_t*)all;
+	work.vertices = all + WORK_HASH;
+	work.indices = (uint16_t*)(work.vertices + WORK_VERTICES);
+	work.wash = (uint16_t*)((uint8_t*)work.indices + WORK_INDICES);
+	work.bounds = (void*)((uint8_t*)work.wash + WORK_WASH);
+	return 0;
+}
+
+void* mesh_work_lend(size_t size) {
+	return size <= WORK_ALL && mesh_work_init() == 0 ? work.hash : NULL;
+}
+
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize) {
 	MeshObject* objects = mesh->objects;
 	MeshParts* parts = mesh->parts;
@@ -818,13 +850,14 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 	b.mesh = mesh;
 	b.scene = scene;
 	b.palette = palette;
-	b.vertices = malloc((size_t)(MAX_VERTICES + 3) * MESH_VERTEX_SIZE);
-	b.indices = malloc(sizeof(uint16_t) * (MAX_INDICES + 3));
-	b.hash = calloc(HASH_SIZE, sizeof(uint32_t));
-	b.wash = malloc(sizeof(uint16_t) * MAX_WASH);
-	b.bounds = malloc(sizeof(*b.bounds) * 16);
 	int rc = -2;
-	if (!mesh->objects || !mesh->parts || !b.vertices || !b.indices || !b.hash || !b.wash || !b.bounds) goto done;
+	if (!mesh->objects || !mesh->parts || mesh_work_init() != 0) goto done;
+	b.vertices = work.vertices;
+	b.indices = work.indices;
+	b.hash = work.hash;
+	b.wash = work.wash;
+	b.bounds = work.bounds;
+	memset(b.hash, 0, HASH_SIZE * sizeof(uint32_t));
 	rc = -1;
 	for (int sector = 0; sector < MESH_SECTOR_GRID * MESH_SECTOR_GRID; sector++) {
 		b.sector = sector;
@@ -863,11 +896,6 @@ int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t*
 	}
 	rc = 0;
 done:
-	free(b.vertices);
-	free(b.indices);
-	free(b.hash);
 	free(b.segments);
-	free(b.wash);
-	free(b.bounds);
 	return rc;
 }

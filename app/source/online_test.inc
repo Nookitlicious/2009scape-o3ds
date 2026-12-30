@@ -4650,6 +4650,7 @@ static bool effectsFocusTest(void) {
 #include "hover_test.inc"
 #include "feedback_test.inc"
 #include "ground_test.inc"
+#include "watch_test.inc"
 
 static bool updateLogGood = false; // looked at before every test, so that "log" has nothing more to do
 
@@ -4658,6 +4659,8 @@ static void runFocusTest(void) {
 	static const char* const WINDOWS[] = {"parity", "soundopts", "equip", "top", "tour"};
 	for (int i = 0; i < 5; i++) if (strcmp(testFocus, WINDOWS[i]) == 0) settingsAsWindows = true;
 	if (strcmp(testFocus, "overlays") == 0) ok = overlaysTest();
+	if (strcmp(testFocus, "watch") == 0) ok = watchFocusTest();
+	if (strcmp(testFocus, "roam") == 0) ok = roamFocusTest();
 	if (strcmp(testFocus, "sound") == 0) ok = soundTest();
 	if (strcmp(testFocus, "parity") == 0) ok = parityTest();
 	if (strcmp(testFocus, "five") == 0) ok = fiveTest();
@@ -4672,9 +4675,16 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "drill") == 0) ok = drillTest();
 	if (strcmp(testFocus, "circles") == 0) ok = circlesTest();
 	if (strcmp(testFocus, "shadow") == 0 || strcmp(testFocus, "walls") == 0) ok = shadowTest();
+	if (strcmp(testFocus, "fps") == 0) ok = fpsTest();
+	if (strcmp(testFocus, "speed") == 0) ok = speedTest();
+	if (strcmp(testFocus, "dragview") == 0) ok = turnTest();
 	if (strcmp(testFocus, "pad") == 0) ok = padTest();
 	if (strcmp(testFocus, "box") == 0) ok = boxTest();
 	if (strcmp(testFocus, "paws") == 0) ok = pawsTest();
+	if (strcmp(testFocus, "cancel") == 0) ok = cancelTest();
+	if (strcmp(testFocus, "tips") == 0) ok = tipsTest();
+	if (strcmp(testFocus, "mine") == 0) ok = mineTest();
+	if (strcmp(testFocus, "magic") == 0) ok = magicTabTest();
 	if (strcmp(testFocus, "bind") == 0) ok = bindTest();
 	if (strcmp(testFocus, "feedback") == 0) ok = feedbackTest();
 	if (strcmp(testFocus, "ground") == 0) ok = groundFocusTest();

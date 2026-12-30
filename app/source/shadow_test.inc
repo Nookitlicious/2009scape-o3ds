@@ -134,6 +134,47 @@ static bool shadowSettings(void) {
 	return came && !wrong && went;
 }
 
+// The limit on frames a second: typed on the graphics page, and then counted. One above what the emulator reaches cannot be met.
+static bool fpsTest(void) {
+	static const struct { const char* typed; int kept; } TRIES[] = {{"30", 30}, {"20", 20}, {"45", 45}, {"17", 17}, {"3", 10}, {"99", 60}, {"0", 0}};
+	int was = prefs[PREF_FPS], wrong = 0;
+	bool came = opensPage(TAB_OPTIONS, WIDGET_GRAPHICS, PAGE_GRAPHICS, AUTOTEST_DIR "autotest_fps_off.bmp");
+	tapSetting(GRAPHICS_FPS_ROW, 0);
+	double free = 0;
+	for (int i = -1; i < 7; i++) {
+		if (i >= 0) {
+			testKeyboardText = TRIES[i].typed;
+			tapSetting(GRAPHICS_FPS_ROW, 1);
+			testKeyboardText = NULL;
+			if (i == 2) pageShot(AUTOTEST_DIR "autotest_fps_45.bmp");
+		}
+		int kept = prefs[PREF_FPS], frames = 0;
+		gameFrames(300);
+		u32 refreshes = C3D_FrameCounter(0);
+		u64 start = svcGetSystemTick();
+		for (; frames < 120; frames++) renderGame(true);
+		double fps = frames * 1000.0 / ((svcGetSystemTick() - start) / (double)CPU_TICKS_PER_MSEC);
+		double counted = frames * 60.0 / (C3D_FrameCounter(0) - refreshes);
+		if (i < 0) free = fps;
+		double most = kept ? kept : 60;
+		bool good = (i < 0 ? kept == 0 : kept == TRIES[i].kept) && counted < most * 1.03 && (most > free * 0.95 || counted > most * 0.97);
+		wrong += !good;
+		fprintf(testOut, "fps typed=%s kept=%d fps=%.1f counted=%.1f good=%d\n", i < 0 ? "-" : TRIES[i].typed, kept, fps, counted, good);
+	}
+	prefs[PREF_FPS] = 25;
+	prefsSave();
+	prefs[PREF_FPS] = 0;
+	prefsLoad();
+	bool saved = prefs[PREF_FPS] == 25;
+	tapSetting(GRAPHICS_FPS_ROW, 0);
+	bool off = prefs[PREF_FPS] == 0;
+	bool went = pageGoes(GRAPHICS_SCREEN);
+	prefs[PREF_FPS] = was;
+	prefsSave();
+	fprintf(testOut, "fps came=%d wrong=%d saved=%d off=%d went=%d\n", came, wrong, saved, off, went);
+	return came && !wrong && saved && off && went;
+}
+
 static bool shadowTest(void) {
 	overHome();
 	// Two things of nearly the same depth: the tops of walls under the floor over them, and shadows where the depth is a
