@@ -9,6 +9,16 @@ typedef struct {
 
 // The newest comes first, and is what the log opens on. Each has a page of its own.
 static const UpdateEntry UPDATES[] = {
+	{"1.4-beta: Controls, tooltips and map memory fixes.",
+		{"New: Drag scrolling on the Controls page. With the game on the bottom screen, drag the stylus to turn and tilt the camera. It is off by default.",
+		 "New: hold the stylus on a prayer or a Combat tab button, or rest the cursor on it, to see what it does. Combat tab buttons now act when you lift the stylus.",
+		 "New: a cursor speed slider on the Controls page. The cursor now moves at the same speed at any frame rate.",
+		 "New: an FPS limit on the Graphics page, from 10 to 60. It is off by default.",
+		 "The Cancel button (B by default) now closes the open window, such as the bank or a shop. In a trade or duel, it declines.",
+		 "Fixed: maps could fail to build when memory was fragmented or full, which left the top screen empty, such as at the Grand Exchange. Map building now reserves its large buffers at startup and uses up to 8 MB less memory. Failed maps are retried.",
+		 "Fixed: opening the Magic tab caused a lag spike, and long actions such as mining could lose their animation after one.",
+		 "Fixed: with Rightpaw, L and R reached the Chat tab out of order."},
+		NULL},
 	{"1.3.2-beta: Bug fixes.",
 		{"Fixed: animations could stop when free memory was too fragmented to load them. Failed memory allocations for animations, models and maps are now detected and handled.",
 		 "Fixed: missing floor tiles, such as on the Lumbridge bridge. This is a server issue: it places empty objects that replace the ground decoration. The fix is specific to this client, which now ignores them.",
