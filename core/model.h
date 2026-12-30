@@ -10,7 +10,7 @@ typedef struct {
 	int vertexCount, triangleCount, texturedCount;
 	int priority;
 	int32_t *vx, *vy, *vz;
-	int32_t *ta, *tb, *tc;
+	uint16_t *ta, *tb, *tc; // the corners of the triangles
 	int16_t* colors;
 	int8_t* info;       // NULL if absent
 	int8_t* alpha;      // NULL if absent

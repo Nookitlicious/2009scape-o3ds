@@ -549,8 +549,8 @@ static void add_entity(Builder* b, const SceneEntity* e, int wx, int wy, int wz)
 	const SceneBase* m = e->base;
 	const TerrainTypes* types = b->scene->types;
 	for (int i = 0; i < m->triangleCount; i++) {
-		if (e->fc[i] == -2) continue;
-		const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = e->fc[i] == -1, light[3] = {e->fa[i], flat ? e->fa[i] : e->fb[i], flat ? e->fa[i] : e->fc[i]};
+		if (e->fc[i] == FACE_HIDDEN) continue;
+		const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = e->fc[i] == FACE_FLAT, light[3] = {e->fa[i], flat ? e->fa[i] : e->fb[i], flat ? e->fa[i] : e->fc[i]};
 		int alpha = m->alpha ? 255 - (m->alpha[i] & 0xFF) : 255, texture = e->textures && e->textures[i] != -1 ? (uint16_t)e->textures[i] : -1;
 		int drawn = texture;
 		if (b->direct) {
@@ -699,13 +699,13 @@ int mesh_index_model(const ModelSource* scene, const uint32_t* palette, const Sc
 		b.only = b.pieces[piece].texture;
 		b.pieces[piece].start = written;
 		for (int i = 0; i < m->triangleCount; i++) {
-			if (m->fc[i] == -2) continue;
+			if (m->fc[i] == FACE_HIDDEN) continue;
 			int texture = m->litTextures && m->litTextures[i] != -1 ? (uint16_t)m->litTextures[i] : -1, drawn = pieces ? texture : -1;
 			if (drawn < 0 ? b.only != -1 : !wanted(&b, texture)) {
 				if (drawn < 0 || b.only != -1 || known_piece(&b, texture)) continue;
 				drawn = -1;
 			}
-			const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = m->fc[i] == -1, light[3] = {m->fa[i], flat ? m->fa[i] : m->fb[i], flat ? m->fa[i] : m->fc[i]};
+			const int at[3] = {m->ta[i], m->tb[i], m->tc[i]}, flat = m->fc[i] == FACE_FLAT, light[3] = {m->fa[i], flat ? m->fa[i] : m->fb[i], flat ? m->fa[i] : m->fc[i]};
 			int bone = cornerBone && m->triangleBones ? labels ? labels[m->triangleBones[i] & 0xFF] : m->triangleBones[i] & 0xFF : 0, alpha = m->alpha ? 255 - (m->alpha[i] & 0xFF) : 255;
 			Corner c[3];
 			for (int k = 0; k < 3; k++) {
@@ -815,13 +815,26 @@ static struct {
 	int16_t (*bounds)[MESH_CELL_PARTS][6];
 } work;
 
+#define WORK_HASH (HASH_SIZE * sizeof(uint32_t))
+#define WORK_VERTICES (((size_t)(MAX_VERTICES + 3) * MESH_VERTEX_SIZE + 7) & ~(size_t)7)
+#define WORK_INDICES ((sizeof(uint16_t) * (MAX_INDICES + 3) + 7) & ~(size_t)7)
+#define WORK_WASH ((sizeof(uint16_t) * MAX_WASH + 7) & ~(size_t)7)
+#define WORK_ALL (WORK_HASH + WORK_VERTICES + WORK_INDICES + WORK_WASH + sizeof(*work.bounds) * 16)
+
 int mesh_work_init(void) {
-	if (!work.vertices) work.vertices = malloc((size_t)(MAX_VERTICES + 3) * MESH_VERTEX_SIZE);
-	if (!work.indices) work.indices = malloc(sizeof(uint16_t) * (MAX_INDICES + 3));
-	if (!work.hash) work.hash = malloc(HASH_SIZE * sizeof(uint32_t));
-	if (!work.wash) work.wash = malloc(sizeof(uint16_t) * MAX_WASH);
-	if (!work.bounds) work.bounds = malloc(sizeof(*work.bounds) * 16);
-	return work.vertices && work.indices && work.hash && work.wash && work.bounds ? 0 : -2;
+	if (work.hash) return 0;
+	uint8_t* all = malloc(WORK_ALL);
+	if (!all) return -2;
+	work.hash = (uint32_t*)all;
+	work.vertices = all + WORK_HASH;
+	work.indices = (uint16_t*)(work.vertices + WORK_VERTICES);
+	work.wash = (uint16_t*)((uint8_t*)work.indices + WORK_INDICES);
+	work.bounds = (void*)((uint8_t*)work.wash + WORK_WASH);
+	return 0;
+}
+
+void* mesh_work_lend(size_t size) {
+	return size <= WORK_ALL && mesh_work_init() == 0 ? work.hash : NULL;
 }
 
 int mesh_build(Mesh* mesh, const Scene* scene, const uint32_t* palette, uint8_t* pool, size_t poolSize) {

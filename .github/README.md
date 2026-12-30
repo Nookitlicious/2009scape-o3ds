@@ -10,8 +10,8 @@ This page lists the changes being prepared for the version after 1.3.2-beta. The
 | [Cursor speed](#cursor-speed) | New setting | Finished and tried on a New 3DS XL |
 | [FPS limit](#fps-limit) | New setting | Finished and tried on a New 3DS XL |
 | [Map loading fixes](#map-loading-fixes) | Bug fix | Finished and tried on a New 3DS XL |
-| [Magic tab and stopped animations](#magic-tab-and-stopped-animations) | Bug fix | Finished, tried in the emulator only |
-| [Tab order with Rightpaw](#tab-order-with-rightpaw) | Bug fix | Finished, tried in the emulator only |
+| [Magic tab and stopped animations](#magic-tab-and-stopped-animations) | Bug fix | Finished and tried on a New 3DS XL |
+| [Tab order with Rightpaw](#tab-order-with-rightpaw) | Bug fix | Finished and tried on a New 3DS XL |
 | [Old 3DS version](#old-3ds-version) | Separate build | In progress, no date |
 
 ## New features and improvements
@@ -40,9 +40,11 @@ The Graphics page has a new setting that limits the frame rate to any number fro
 
 ### Map loading fixes
 
-These came from looking into a report of the top screen turning white at the Grand Exchange. That exact fault has not been reproduced, so it may not be fixed yet.
+These came from a report of the top screen turning white at the Grand Exchange. We ran into an empty top screen there too, and the cause was that the app ran short of memory for the map.
 
 - After many map changes, building the next map could fail even with enough memory free, because the free memory was in pieces that were too small. The map builder now reserves its memory once when the app starts.
+- The most crowded maps, such as Varrock with the Grand Exchange, could use up all of the memory. Building one now takes about 8 MB less, and everything looks the same as before.
+- Turning around near the edge of the loaded land could start the same map over again. The app now finishes the one it is building.
 - If a map could not be built, the screen stayed empty until you entered another area. The app now tries again every 5 seconds.
 - After a short teleport while the next map was loading, the ground could be missing for a few seconds. If no map that covers you is on its way, one now loads straight away.
 - If nothing of the world is drawn for 2 seconds, the app writes the details to its log and builds the map again.

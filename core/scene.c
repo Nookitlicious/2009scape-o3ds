@@ -28,7 +28,8 @@ static void* dup_mem(const void* p, size_t size) {
 
 typedef struct {
 	int vertexCount, triangleCount, texturedCount;
-	int32_t *vx, *vy, *vz, *ta, *tb, *tc;
+	int32_t *vx, *vy, *vz;
+	uint16_t *ta, *tb, *tc;
 	int16_t *colors, *textures;
 	int8_t *info, *alpha, *textureIndex;
 	uint8_t* textureTypes;
@@ -56,9 +57,9 @@ static void work_from_model(Work* w, const RawModel* m) {
 	w->vx = dup_mem(m->vx, v * 4);
 	w->vy = dup_mem(m->vy, v * 4);
 	w->vz = dup_mem(m->vz, v * 4);
-	w->ta = dup_mem(m->ta, t * 4);
-	w->tb = dup_mem(m->tb, t * 4);
-	w->tc = dup_mem(m->tc, t * 4);
+	w->ta = dup_mem(m->ta, t * 2);
+	w->tb = dup_mem(m->tb, t * 2);
+	w->tc = dup_mem(m->tc, t * 2);
 	w->colors = dup_mem(m->colors, t * 2);
 	w->textures = dup_mem(m->textures, t * 2);
 	w->info = dup_mem(m->info, t);
@@ -109,9 +110,9 @@ static void work_merge(Work* w, const RawModel* const* models, int count) {
 	w->vz = calloc((size_t)vertices + 1, 4);
 	if (trackBones) w->vertexBones = calloc((size_t)vertices + 1, 4);
 	if (trackBones && keepBones) w->triangleBones = calloc((size_t)triangles + 1, 4);
-	w->ta = calloc((size_t)triangles + 1, 4);
-	w->tb = calloc((size_t)triangles + 1, 4);
-	w->tc = calloc((size_t)triangles + 1, 4);
+	w->ta = calloc((size_t)triangles + 1, 2);
+	w->tb = calloc((size_t)triangles + 1, 2);
+	w->tc = calloc((size_t)triangles + 1, 2);
 	w->colors = calloc((size_t)triangles + 1, 2);
 	if (keepInfo) w->info = calloc((size_t)triangles + 1, 1);
 	if (keepAlpha) w->alpha = calloc((size_t)triangles + 1, 1);
@@ -139,9 +140,9 @@ static void work_merge(Work* w, const RawModel* const* models, int count) {
 			if (keepIndex) w->textureIndex[n] = !m->textureIndex || m->textureIndex[t] == -1 ? -1 : (int8_t)(m->textureIndex[t] + w->texturedCount);
 			w->colors[n] = m->colors[t];
 			if (w->triangleBones && m->triangleBones) w->triangleBones[n] = m->triangleBones[t];
-			w->ta[n] = add_vertex(w, m, m->ta[t]);
-			w->tb[n] = add_vertex(w, m, m->tb[t]);
-			w->tc[n] = add_vertex(w, m, m->tc[t]);
+			w->ta[n] = (uint16_t)add_vertex(w, m, m->ta[t]);
+			w->tb[n] = (uint16_t)add_vertex(w, m, m->tb[t]);
+			w->tc[n] = (uint16_t)add_vertex(w, m, m->tc[t]);
 			w->triangleCount++;
 		}
 		for (int t = 0; t < m->texturedCount; t++) {
@@ -163,7 +164,7 @@ static void work_merge(Work* w, const RawModel* const* models, int count) {
 static void negate_z_reverse(Work* w) {
 	for (int i = 0; i < w->vertexCount; i++) w->vz[i] = -w->vz[i];
 	for (int i = 0; i < w->triangleCount; i++) {
-		int t = w->ta[i];
+		uint16_t t = w->ta[i];
 		w->ta[i] = w->tc[i];
 		w->tc[i] = t;
 	}
@@ -253,6 +254,11 @@ static int multiply2(int a, int b) {
 	return (a & 0xFF80) + clamp_light(b * (a & 0x7F) >> 7);
 }
 
+// The client keeps the light in the upper half as well, which nothing here needs. It is cut to 15 bits on the way, as there.
+static uint16_t lit_colour(int colour, int light) {
+	return (uint16_t)multiply2(colour, (int)((uint32_t)light << 17) >> 17);
+}
+
 // Objects use one light direction and NPCs another.
 static __thread int LIGHT_X = -50, LIGHT_Y = -10, LIGHT_Z = -50;
 
@@ -262,7 +268,7 @@ static int shade(const VertexNormal* n, int ambient, int contrastLight) {
 
 // new SoftwareModel(model, ambient, contrast, -50, -10, -50)
 static void light_model(const SceneBase* b, const int8_t* info, const VertexNormal* merged, const uint8_t* mergedSet,
-	const TerrainTypes* types, int32_t* fa, int32_t* fb, int32_t* fc, int16_t* textures) {
+	const TerrainTypes* types, uint16_t* fa, uint16_t* fb, uint16_t* fc, int16_t* textures) {
 	int magnitude = (int)sqrt((double)(LIGHT_X * LIGHT_X + LIGHT_Y * LIGHT_Y + LIGHT_Z * LIGHT_Z));
 	int ambient = b->ambient, contrastLight = b->contrast * magnitude >> 8;
 	if (textures) {
@@ -288,40 +294,36 @@ static void light_model(const SceneBase* b, const int8_t* info, const VertexNorm
 		if (texture == -1) {
 			if (render == 0) {
 				int color = b->colors[i] & 0xFFFF;
-				int l = shade(na, ambient, contrastLight) << 17;
-				fa[i] = l | multiply2(color, l >> 17);
-				l = shade(nb, ambient, contrastLight) << 17;
-				fb[i] = l | multiply2(color, l >> 17);
-				l = shade(nc, ambient, contrastLight) << 17;
-				fc[i] = l | multiply2(color, l >> 17);
+				fa[i] = lit_colour(color, shade(na, ambient, contrastLight));
+				fb[i] = lit_colour(color, shade(nb, ambient, contrastLight));
+				fc[i] = lit_colour(color, shade(nc, ambient, contrastLight));
 			} else if (render == 1) {
 				const TriangleNormal* n = &b->triangleNormals[i];
-				int l = (ambient + (LIGHT_X * n->x + LIGHT_Y * n->y + LIGHT_Z * n->z) / (contrastLight + contrastLight / 2)) << 17;
-				fa[i] = l | multiply2(b->colors[i] & 0xFFFF, l >> 17);
+				fa[i] = lit_colour(b->colors[i] & 0xFFFF, ambient + (LIGHT_X * n->x + LIGHT_Y * n->y + LIGHT_Z * n->z) / (contrastLight + contrastLight / 2));
 				fb[i] = 0;
-				fc[i] = -1;
+				fc[i] = FACE_FLAT;
 			} else if (render == 3) {
 				fa[i] = 128;
 				fb[i] = 0;
-				fc[i] = -1;
+				fc[i] = FACE_FLAT;
 			} else {
 				fa[i] = 0;
 				fb[i] = 0;
-				fc[i] = -2;
+				fc[i] = FACE_HIDDEN;
 			}
 		} else if (render == 0) {
-			fa[i] = clamp_light(shade(na, ambient, contrastLight));
-			fb[i] = clamp_light(shade(nb, ambient, contrastLight));
-			fc[i] = clamp_light(shade(nc, ambient, contrastLight));
+			fa[i] = (uint16_t)clamp_light(shade(na, ambient, contrastLight));
+			fb[i] = (uint16_t)clamp_light(shade(nb, ambient, contrastLight));
+			fc[i] = (uint16_t)clamp_light(shade(nc, ambient, contrastLight));
 		} else if (render == 1) {
 			const TriangleNormal* n = &b->triangleNormals[i];
-			fa[i] = clamp_light(ambient + (LIGHT_X * n->x + LIGHT_Y * n->y + LIGHT_Z * n->z) / (contrastLight + contrastLight / 2));
+			fa[i] = (uint16_t)clamp_light(ambient + (LIGHT_X * n->x + LIGHT_Y * n->y + LIGHT_Z * n->z) / (contrastLight + contrastLight / 2));
 			fb[i] = 0;
-			fc[i] = -1;
+			fc[i] = FACE_FLAT;
 		} else {
 			fa[i] = 0;
 			fb[i] = 0;
-			fc[i] = -2;
+			fc[i] = FACE_HIDDEN;
 		}
 	}
 }
@@ -450,8 +452,8 @@ static int build_work(Scene* s, const LocDef* d, int rotation, int shape, Work* 
 				for (int i = 0; i < count; i++) {
 					copies[i] = *list[i];
 					copies[i].vz = dup_mem(list[i]->vz, (size_t)list[i]->vertexCount * 4);
-					copies[i].ta = dup_mem(list[i]->tc, (size_t)list[i]->triangleCount * 4);
-					copies[i].tc = dup_mem(list[i]->ta, (size_t)list[i]->triangleCount * 4);
+					copies[i].ta = dup_mem(list[i]->tc, (size_t)list[i]->triangleCount * 2);
+					copies[i].tc = dup_mem(list[i]->ta, (size_t)list[i]->triangleCount * 2);
 					whole = whole && copies[i].vz && copies[i].ta && copies[i].tc;
 					for (int v = 0; copies[i].vz && v < copies[i].vertexCount; v++) copies[i].vz[v] = -copies[i].vz[v];
 					list[i] = &copies[i];
@@ -564,12 +566,17 @@ static SceneBase* get_base(Scene* s, const LocDef* d, int rotation, int shape, i
 	int whole = calculate_normals(b);
 	if (whole && !shareLight) {
 		size_t t = (size_t)b->triangleCount + 1;
-		b->fa = malloc(t * 4);
-		b->fb = malloc(t * 4);
-		b->fc = malloc(t * 4);
+		b->fa = malloc(t * 2);
+		b->fb = malloc(t * 2);
+		b->fc = malloc(t * 2);
 		if (b->textures) b->litTextures = malloc(t * 2);
 		whole = b->fa && b->fb && b->fc && (!b->textures || b->litTextures);
 		if (whole) light_model(b, b->info, NULL, NULL, s->types, b->fa, b->fb, b->fc, b->litTextures);
+		// Only what blends with its neighbours is lit later. This was a fifth of all that a map took while it was built.
+		free(b->normals);
+		free(b->triangleNormals);
+		b->normals = NULL;
+		b->triangleNormals = NULL;
 	}
 	if (!whole) {
 		scene_free_base(b);
@@ -1266,9 +1273,9 @@ static void finish_entity(Scene* s, SceneEntity* e) {
 	static SceneBase nothing; // what one without its colours is made of, which leaves it out
 	const SceneBase* b = e->base;
 	size_t t = (size_t)b->triangleCount + 1;
-	e->fa = malloc(t * 4);
-	e->fb = malloc(t * 4);
-	e->fc = malloc(t * 4);
+	e->fa = malloc(t * 2);
+	e->fb = malloc(t * 2);
+	e->fc = malloc(t * 2);
 	e->textures = b->textures ? malloc(t * 2) : NULL;
 	e->ownsLit = 1;
 	if (!e->fa || !e->fb || !e->fc || (b->textures && !e->textures)) {
@@ -1410,7 +1417,7 @@ void scene_drop_sources(Scene* s) {
 static size_t models_size(SceneModel* const* models) {
 	size_t size = 0;
 	for (int i = 0; i < SCENE_MODEL_BUCKETS; i++)
-		for (const SceneModel* m = models[i]; m; m = m->next) size += sizeof(SceneModel) + (size_t)m->model.vertexCount * 16 + (size_t)m->model.triangleCount * 24;
+		for (const SceneModel* m = models[i]; m; m = m->next) size += sizeof(SceneModel) + (size_t)m->model.vertexCount * 16 + (size_t)m->model.triangleCount * 18;
 	return size;
 }
 
@@ -1602,9 +1609,9 @@ static SceneBase* finish_model(ModelSource* s, Work* w, int ambient, int contras
 	b->contrast = (int16_t)contrast;
 	int whole = calculate_normals(b);
 	size_t t = (size_t)b->triangleCount + 1;
-	b->fa = malloc(t * 4);
-	b->fb = malloc(t * 4);
-	b->fc = malloc(t * 4);
+	b->fa = malloc(t * 2);
+	b->fb = malloc(t * 2);
+	b->fc = malloc(t * 2);
 	if (b->textures) b->litTextures = malloc(t * 2);
 	if (!whole || !b->fa || !b->fb || !b->fc || (b->textures && !b->litTextures)) {
 		scene_free_base(b);

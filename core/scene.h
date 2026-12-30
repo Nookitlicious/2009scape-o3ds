@@ -14,7 +14,8 @@ typedef struct SceneBase {
 	int key0, key1;
 	struct SceneBase* next;
 	int vertexCount, triangleCount, texturedCount;
-	int32_t *vx, *vy, *vz, *ta, *tb, *tc;
+	int32_t *vx, *vy, *vz;
+	uint16_t *ta, *tb, *tc;
 	int16_t* colors;
 	int16_t* textures;
 	int8_t *info, *alpha, *textureIndex;
@@ -24,11 +25,15 @@ typedef struct SceneBase {
 	TriangleNormal* triangleNormals;
 	int ambient, contrast;
 	uint8_t shareLight;
-	int32_t *fa, *fb, *fc; // lit colours, when not shareLight
+	uint16_t *fa, *fb, *fc; // lit colours, when not shareLight
 	int16_t* litTextures;
 	int32_t* vertexBones; // NPC models only, NULL if the model has none
 	int32_t* triangleBones; // of what is animated, for its transparency
 } SceneBase;
+
+// In fc, for a triangle of one colour, which is in fa, and for one that is not drawn. A lit colour never ends in less than 2.
+#define FACE_FLAT 1
+#define FACE_HIDDEN 0
 
 enum { ENTITY_LIT = 1, ENTITY_RAW = 2, ENTITY_DYNAMIC = 3 };
 
@@ -38,7 +43,7 @@ typedef struct {
 	int8_t* info;
 	VertexNormal* merged;
 	uint8_t* mergedSet;
-	int32_t *fa, *fb, *fc;
+	uint16_t *fa, *fb, *fc;
 	int16_t* textures;
 	uint8_t kind, ownsXZ, ownsY, ownsInfo, ownsLit;
 	int locId, shape, rotation, level, tileX, tileY;

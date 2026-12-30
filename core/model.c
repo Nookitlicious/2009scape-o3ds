@@ -43,9 +43,9 @@ static int alloc_core(RawModel* m, int vertices, int triangles, int textured) {
 	m->vx = calloc((size_t)vertices + 1, 4);
 	m->vy = calloc((size_t)vertices + 1, 4);
 	m->vz = calloc((size_t)vertices + 1, 4);
-	m->ta = calloc((size_t)triangles + 1, 4);
-	m->tb = calloc((size_t)triangles + 1, 4);
-	m->tc = calloc((size_t)triangles + 1, 4);
+	m->ta = calloc((size_t)triangles + 1, 2);
+	m->tb = calloc((size_t)triangles + 1, 2);
+	m->tc = calloc((size_t)triangles + 1, 2);
 	m->colors = calloc((size_t)triangles + 1, 2);
 	return m->vx && m->vy && m->vz && m->ta && m->tb && m->tc && m->colors ? 0 : -1;
 }
@@ -90,9 +90,9 @@ static void read_faces(RawModel* m, Buf* indices, Buf* types) {
 		} else {
 			continue;
 		}
-		m->ta[t] = a;
-		m->tb[t] = b;
-		m->tc[t] = c;
+		m->ta[t] = (uint16_t)a;
+		m->tb[t] = (uint16_t)b;
+		m->tc[t] = (uint16_t)c;
 	}
 }
 

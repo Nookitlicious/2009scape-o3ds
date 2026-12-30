@@ -1,4 +1,5 @@
 #include "minimap.h"
+#include "mesh.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -296,11 +297,8 @@ int minimap_build(Minimap* m, Scene* s) {
 	minimap_clear(m);
 	if (!m->icons) m->icons = malloc(sizeof(MinimapIcon) * MINIMAP_ICONS);
 	if (!m->kinds) m->kinds = malloc(sizeof(MapIconKind) * MINIMAP_KINDS);
-	uint32_t* pixels = malloc(MINIMAP_SIZE * MINIMAP_SIZE * 4);
-	if (!m->icons || !m->kinds || !pixels) {
-		free(pixels);
-		return -1;
-	}
+	uint32_t* pixels = mesh_work_lend(MINIMAP_SIZE * MINIMAP_SIZE * 4); // not in use yet, and too large to find in a broken-up heap
+	if (!m->icons || !m->kinds || !pixels) return -1;
 	if (!symbolsRead) {
 		symbolCount = worldmap_load_scenes(s->cache, &symbols);
 		symbolsRead = symbolCount > 0;
@@ -313,7 +311,6 @@ int minimap_build(Minimap* m, Scene* s) {
 		m->packedSize += size;
 		if (!m->packed[plane]) bad = -1;
 	}
-	free(pixels);
 	collect_icons(m, s);
 	return bad;
 }
