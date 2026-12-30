@@ -65,7 +65,7 @@ These are the buttons as they start out. You can change them on the Controls pag
 | Tap, A or ZR | Click: do the first available action, such as walk, talk or use |
 | Hold, Y or ZL | Right click: show every available action |
 | Drag, or hold A | Click and drag: move an item in the inventory |
-| B | Stop using an item or casting a spell |
+| B | Cancel: stop using an item or casting a spell, or close the open window |
 | L and R | Go to the previous or next tab |
 | D-pad up and down | Zoom in and out, or scroll a page |
 | D-pad left and right | Turn the camera, or turn the pages of a book |
