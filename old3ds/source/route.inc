@@ -74,7 +74,7 @@ static void routeTell(const char* place, int at, int of) {
 
 static void runRoute(void) {
 	static const struct { int x, y; const char* name; } PLACES[] = {{3222, 3218, "lumbridge"}, {3213, 3428, "varrock"}, {3165, 3487, "exchange"}, {2965, 3380, "falador"}, {3093, 3244, "draynor"}, {2662, 3305, "ardougne"}};
-	static const struct { int radius; const char* name; } TURNS[] = {{0, "turn_9"}, {1, "turn_12"}, {2, "turn_15"}};
+	static const struct { int radius; const char* name; } TURNS[] = {{0, "turn_9"}, {1, "turn_12"}};
 	const int count = sizeof(PLACES) / sizeof(PLACES[0]);
 	FILE* f = fopen(ROUTE_FILE, "w");
 	if (!f) return;

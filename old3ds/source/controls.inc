@@ -427,14 +427,12 @@ static void drawControls(u8* fb, int width) {
 	drawScrollBar(fb, width, PAGE_TOP, PAGE_BOTTOM, pageScroll, controlsTotal(width));
 }
 
-static int pluginsTotal(int width);
-
-// Whether the D-pad belongs to this page or that of the plugins now.
+// Whether the D-pad belongs to this page now.
 static bool controlsScroll(int step) {
-	if ((pageKind != PAGE_CONTROLS && pageKind != PAGE_PLUGINS) || !mapVisible() || dialogActive()) return false;
+	if (pageKind != PAGE_CONTROLS || !mapVisible() || dialogActive()) return false;
 	if (step) {
 		int width = screenWidth(panelScreen());
-		scrollList(&pageScroll, pageScroll + step, PAGE_BOTTOM - PAGE_TOP, pageKind == PAGE_CONTROLS ? controlsTotal(width) : pluginsTotal(width));
+		scrollList(&pageScroll, pageScroll + step, PAGE_BOTTOM - PAGE_TOP, controlsTotal(width));
 		panelDirty = true;
 	}
 	return true;

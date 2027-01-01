@@ -6,10 +6,11 @@
 #include <ctype.h>
 #include <mbedtls/ssl.h>
 
-#define UPD_API "https://api.github.com/repos/deathbygin/2009scape-3ds/releases/latest"
+#define UPD_API "https://api.github.com/repos/deathbygin/2009scape-3ds/releases?per_page=30" // all kinds, since the newest of them is mostly one for a New 3DS
 #define UPD_FROM "https://github.com/deathbygin/2009scape-3ds/releases/download/" // nothing is taken from elsewhere
 #define UPD_NAME "2009scape-old3ds" // the names of the files in a release start with this. One without them is not offered: the others are for a New 3DS
 #define UPD_DIR "sdmc:/3ds/rs3ds/"
+#define UPD_OWN "-o3d" // what the tags of this version end in. It has numbers of its own
 #define UPD_ANSWER (512u * 1024)
 #define UPD_LEAST (64u * 1024)
 #define UPD_MOST (16u * 1024 * 1024)
@@ -66,7 +67,7 @@ static bool updVersion(const char* text, int* out) {
 	if (!*text) return true;
 	while (*text == '-' || *text == '.' || *text == '_' || *text == ' ') text++;
 	out[3] = strncasecmp(text, "alpha", 5) == 0 ? 0 : strncasecmp(text, "rc", 2) == 0 ? 2 : 1;
-	while (*text && (*text < '0' || *text > '9')) text++;
+	while (isalpha((unsigned char)*text)) text++; // only a number right behind counts, which that of "-o3d" is not
 	out[4] = *text ? (int)strtol(text, NULL, 10) : 0;
 	return true;
 }
@@ -375,6 +376,20 @@ static void updRemember(const char* tag) {
 
 // ---- all of it ----
 
+// Leaves only the newest release of this version in the list, and gives its tag. False if there is none.
+static bool updOwn(char* answer, char* tag, size_t size) {
+	for (const char* at = answer; (at = updText(at, "tag_name", tag, size)) != NULL;) {
+		const size_t length = strlen(tag), end = strlen(UPD_OWN);
+		char* next = strstr(at, "\"tag_name\":");
+		if (length <= end || strcasecmp(tag + length - end, UPD_OWN) != 0) continue;
+		if (next) *next = 0;
+		memmove(answer, at, strlen(at) + 1);
+		return true;
+	}
+	tag[0] = 0;
+	return false;
+}
+
 static void updFindKind(int argc, char** argv) {
 	updKind = UPD_NONE;
 	if (!envIsHomebrew() && !(updTest[0] && argc > 0 && argv)) { // the emulator does not tell the two apart
@@ -467,8 +482,6 @@ static void updTell(bool clock) {
 	}
 }
 
-static void pricesFetch(CURL* curl, CURLM* multi); // in prices.inc
-
 static int updRun(void) {
 	int result = UPD_GO_ON;
 	if (!socBegin()) return result;
@@ -489,10 +502,10 @@ static int updRun(void) {
 		int rc = updPull(curl, multi, url, UPD_AN_ANSWER);
 		getMemory = NULL;
 		answer[rc == GET_DONE ? getAt : 0] = 0;
-		const bool read = updText(answer, "tag_name", tag, sizeof(tag)) != NULL;
+		const bool read = strstr(answer, "\"tag_name\":") != NULL, own = updOwn(answer, tag, sizeof(tag));
 		failed = !read && rc != GET_STOPPED;
 		clock = updError == CURLE_PEER_FAILED_VERIFICATION;
-		offer = read && updNewer(tag, APP_VERSION) && !updHadIt(tag)
+		offer = own && updNewer(tag, APP_VERSION) && !updHadIt(tag)
 			&& updFind(answer, updKind == UPD_CIA ? UPD_NAME ".cia" : UPD_NAME ".3dsx", &file) && file.size >= UPD_LEAST && file.size <= UPD_MOST;
 		if (offer && updKind == UPD_3DSX) {
 			snprintf(iconPath, sizeof(iconPath), "%.*s.smdh", (int)strlen(updPath) - 5, updPath);
@@ -504,7 +517,6 @@ static int updRun(void) {
 	if (tag[0]) logLine("newest version %s%s", tag, offer ? ", offered" : "");
 	if (failed && !getLeaving) updTell(clock);
 	if (offer) result = updOffer(curl, multi, tag, &file, withIcon ? &icon : NULL, iconPath);
-	if (result == UPD_GO_ON && curl && multi && !getLeaving) pricesFetch(curl, multi);
 	if (multi) curl_multi_cleanup(multi);
 	if (curl) curl_easy_cleanup(curl);
 	curl_global_cleanup();

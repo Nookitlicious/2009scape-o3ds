@@ -1296,8 +1296,6 @@ static void drawNpcsOnTop(bool top, const C3D_Mtx* mvp, float limit) {
 	}
 }
 
-static void drawDiscs(const C3D_Mtx* mvp, float limit);
-
 static void drawNpcs(const C3D_Mtx* mvp) {
 #ifdef RS3DS_NO_MODELS
 	return;
@@ -1307,7 +1305,6 @@ static void drawNpcs(const C3D_Mtx* mvp) {
 	float limit = (float)RADII[radiusIndex];
 	// The GPU finishes the world before the many small draws below, and those before the text and cursor.
 	C3D_FrameSplit(0);
-	drawDiscs(mvp, limit); // those hidden in a crowd are as they were in the last picture
 	memset(tileTaken, 0, sizeof(tileTaken));
 	crowdHidden = tiltsDrawn = 0;
 	skipFaded(true);

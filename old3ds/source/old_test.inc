@@ -196,3 +196,145 @@ static bool oldPadTest(void) {
 	all &= taps;
 	return all;
 }
+
+// Draws the same moment with the fixed part of the overlay as it was kept and built anew, in turns. What changes by itself, such
+// as a flame, is not the same from one turn to the next. Nothing else may differ between the two.
+static bool fixedSame(const char* what) {
+	const u32 size = (u32)gameBytes();
+	u8 *shots[2] = {malloc(size), malloc(size)}, *now = malloc(size), *moves = calloc(1, size / 3);
+	long differ = -1, moving = 0, apart = 0;
+	const int verts = fixedVerts;
+	if (shots[0] && shots[1] && now && moves) {
+		for (int i = 0; i < 3; i++) renderGame(true);
+		long wrong = 0;
+		for (int turn = 0; turn < 12; turn++) {
+			const long before = fixedMade;
+			fixedAlways = turn & 1;
+			for (int i = 0; i < 3; i++) renderGame(true);
+			if (fixedMade != before + (turn & 1) * 3) wrong++;
+			captureTop(turn < 2 ? shots[turn] : now);
+			for (u32 i = 0; turn >= 2 && i < size; i += 3) if (memcmp(now + i, shots[turn & 1] + i, 3) != 0) moves[i / 3] = 1;
+		}
+		fixedAlways = false;
+		for (u32 i = 0; i < size; i += 3) {
+			moving += moves[i / 3];
+			if (!moves[i / 3] && memcmp(shots[0] + i, shots[1] + i, 3) != 0) apart++;
+		}
+		differ = wrong ? -2 : apart;
+	}
+	for (int i = 0; i < 2; i++) free(shots[i]);
+	free(now);
+	free(moves);
+	fprintf(testOut, "old_fixed %s verts=%d differ=%ld moving=%ld rows=%d split=%d orbs=%d swap=%d\n", what, verts, differ, moving, overlayRowCount, splitCount, orbsDrawn, swapSpot.shown);
+	return differ == 0;
+}
+
+// A click marker, which is among the things that move, may change nothing outside of its own place: it is in the other half
+// of the buffer, and the one half must not be drawn in place of the other.
+static bool fixedBeside(const char* what) {
+	const u32 size = (u32)gameBytes();
+	u8 *shots[2] = {malloc(size), malloc(size)}, *now = malloc(size), *moves = calloc(1, size / 3);
+	long differ = -1, inside = 0;
+	const int atX = 120, atY = 150;
+	if (shots[0] && shots[1] && now && moves) {
+		for (int turn = 0; turn < 12; turn++) {
+			for (int i = 0; i < 3; i++) {
+				crossKind = turn & 1;
+				crossX = atX;
+				crossY = atY;
+				crossAt = (u32)nowMs();
+				renderGame(true);
+			}
+			captureTop(turn < 2 ? shots[turn] : now);
+			for (u32 i = 0; turn >= 2 && i < size; i += 3) if (memcmp(now + i, shots[turn & 1] + i, 3) != 0) moves[i / 3] = 1;
+		}
+		differ = 0;
+		for (u32 i = 0; i < size; i += 3) {
+			if (memcmp(shots[0] + i, shots[1] + i, 3) == 0) continue;
+			const int x = (int)(i / 3 / 240), y = 239 - (int)(i / 3 % 240);
+			if (abs(x - atX) < 24 && abs(y - atY) < 24) inside++;
+			else if (!moves[i / 3]) differ++;
+		}
+	}
+	crossKind = 0;
+	for (int i = 0; i < 2; i++) free(shots[i]);
+	free(now);
+	free(moves);
+	fprintf(testOut, "old_fixed beside %s differ=%ld marker=%ld\n", what, differ, inside);
+	return differ == 0 && inside > 0;
+}
+
+static bool oldFixedTest(void) {
+	panelTab = TAB_MAP;
+	gameFrames(1500);
+	ripplesHeld = true;
+	bool all = fixedSame("plain");
+	all &= fixedBeside("top");
+	net_chat_public(&net, "How many letters are there in this message?", 0, 0);
+	for (int t = 0; t < 40 && overlayRowCount == 0; t++) gameFrames(100);
+	all &= overlayRowCount > 0 && fixedSame("message");
+	const long made = fixedMade, looks = fixedLooks;
+	gameFrames(2000);
+	const long often = fixedMade - made, of = fixedLooks - looks;
+	cursorX = (float)swapSpot.x + 10;
+	cursorY = (float)swapSpot.y + 10;
+	gameFrames(600);
+	fprintf(testOut, "old_fixed tip='%s'\n", tip.entry.label);
+	all &= swapAt((int)cursorX, (int)cursorY) && strcmp(tip.entry.label, "Swap screens") == 0 && fixedSame("button");
+	cursorX = 200;
+	cursorY = 120;
+	gameFrames(6000);
+	all &= overlayRowCount == 0 && fixedSame("gone");
+	const int health = net.skillLevel[3];
+	net.skillLevel[3] = health > 1 ? health - 1 : health + 1;
+	all &= fixedSame("health");
+	net.skillLevel[3] = health;
+	prefs[PREF_LEFTPAW] = !prefs[PREF_LEFTPAW];
+	all &= fixedSame("paw");
+	prefs[PREF_LEFTPAW] = !prefs[PREF_LEFTPAW];
+	swapScreens();
+	gameFrames(800);
+	all &= gameOnBottom && swapSpot.shown && fixedSame("swapped");
+	all &= fixedBeside("bottom");
+	swapScreens();
+	gameFrames(800);
+	all &= !gameOnBottom && swapSpot.shown && fixedSame("back");
+	capture(GFX_TOP, AUTOTEST_DIR "autotest_old_fixed.bmp");
+	// What it costs, with a message there.
+	net_chat_public(&net, "How many letters are there in this message?", 0, 0);
+	for (int t = 0; t < 40 && overlayRowCount == 0; t++) gameFrames(100);
+	double ms[2];
+	for (int k = 0; k < 2; k++) {
+		u64 since = svcGetSystemTick();
+		for (int i = 0; i < 200; i++) {
+			if (k) fixedKnown = false;
+			overlayOut = overlayBuffer;
+			overlayVerts = 0;
+			fixedUpdate(400);
+		}
+		ms[k] = (svcGetSystemTick() - since) / (double)CPU_TICKS_PER_MSEC / 200;
+	}
+	ripplesHeld = false;
+	openTab(TAB_OPTIONS);
+	gameFrames(500);
+	boxShot(GFX_BOTTOM, "old_options");
+	fprintf(testOut, "old_fixed all=%d made=%ld of=%ld kept_ms=%.3f built_ms=%.3f verts=%d music=%d radius=%d of=%d\n", all, often, of, ms[0], ms[1], fixedVerts, musicVolume, radiusIndex, RADIUS_COUNT);
+	return all;
+}
+
+// The updater's reading of versions, and of a list with releases of both kinds.
+static bool updNewer(const char* tag, const char* mine); // in update.inc
+static bool updOwn(char* answer, char* tag, size_t size);
+
+static bool oldTagsTest(void) {
+	static const struct { const char *tag, *mine; bool newer; } TAGS[] = {{"v1.0-beta-o3d", "1.0-beta-o3d", false}, {"v1.0.1-beta-o3d", "1.0-beta-o3d", true}, {"v1.0-beta2-o3d", "1.0-beta-o3d", true},
+		{"v1.1-beta-o3d", "1.0.1-beta-o3d", true}, {"v1.0-o3d", "1.0-beta-o3d", true}, {"v1.0-beta-o3d", "1.1-beta-o3d", false}};
+	bool all = true;
+	for (size_t i = 0; i < sizeof(TAGS) / sizeof(TAGS[0]); i++) all &= updNewer(TAGS[i].tag, TAGS[i].mine) == TAGS[i].newer;
+	char tag[24], list[] = "[{\"tag_name\": \"v1.7-beta\", \"assets\": [{\"name\": \"a\"}]}, {\"tag_name\": \"v1.1-beta-o3d\", \"assets\": [{\"name\": \"b\"}]}, {\"tag_name\": \"v1.0-beta-o3d\", \"assets\": [{\"name\": \"c\"}]}]";
+	all &= updOwn(list, tag, sizeof(tag)) && strcmp(tag, "v1.1-beta-o3d") == 0 && strstr(list, "\"b\"") && !strstr(list, "\"a\"") && !strstr(list, "\"c\"");
+	char none[] = "[{\"tag_name\": \"v1.7-beta\", \"assets\": []}]";
+	all &= !updOwn(none, tag, sizeof(tag)) && !tag[0];
+	fprintf(testOut, "old_tags ok=%d mine=%s\n", all, APP_VERSION);
+	return all;
+}

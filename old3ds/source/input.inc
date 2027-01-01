@@ -17,7 +17,6 @@ static bool pageTurns(void);
 static void paperMove(int down);
 static bool controlsScroll(int step);
 static void pressControlsOpen(void);
-static void pressPluginsOpen(void);
 static void feedbackOpen(void);
 static void screenTurn(int way);
 static void closeWindow(void);
@@ -361,10 +360,6 @@ static bool withinFight(const NetLook* l) {
 	return abs(self->combat - l->combat) <= highest * 10 / 100 + range + 5;
 }
 
-static void groundMark(int id, bool hide); // in pluginground.inc
-static void addGroundMarks(int id, const char* name, int limit);
-static const char* itemListLast; // in pluginitems.inc
-static u32 itemListRgb;
 
 static void addEntry(int kind, int object, int option, int tileX, int tileY, const char* verb, const char* name) {
 	if (menuCount >= MENU_ROWS) return;
@@ -383,7 +378,7 @@ static void addEntry(int kind, int object, int option, int tileX, int tileY, con
 	snprintf(e->label, sizeof(e->label), "%s%s%s", verb, name[0] ? " " : "", name);
 	size_t length = strlen(e->label), at = strlen(verb) + 1;
 	e->nameAt = (u8)(name[0] && at < length ? at : length);
-	e->nameRgb = name == itemListLast ? itemListRgb : entryColour(kind);
+	e->nameRgb = entryColour(kind);
 	e->levelAt = 0;
 	const char* level = strstr(e->label + e->nameAt, " (level-");
 	if (level && (e->nameRgb == 0xFFFF00 || kind == ENTRY_PLAYER || kind == ENTRY_CAST_PLAYER || kind == ENTRY_USE_PLAYER)) {
@@ -405,11 +400,9 @@ static void playerLabel(const NetLook* l, char* out, size_t size) {
 	else snprintf(out, size, "%s (level-%d)", l->name, l->combat);
 }
 
-// The client lists Attack below Walk here when the target is stronger, so a plain press cannot start a fight by accident. Attack First, after MiniMenuQOL
-// by Ceikry, puts it above for monsters.
+// The client lists Attack below Walk here when the target is stronger, so a plain press cannot start a fight by accident.
 static bool npcOptionLow(const NpcDef* d, int op) {
-	static const int WITHIN[4] = {1 << 20, 10, 20, 50};
-	return strcasecmp(d->ops[op], "Attack") == 0 && d->combatLevel > selfCombat() + (prefs[PREF_ATTACK] ? WITHIN[prefs[PREF_ATTACK_WITHIN] & 3] : 0);
+	return strcasecmp(d->ops[op], "Attack") == 0 && d->combatLevel > selfCombat();
 }
 
 static bool playerOptionLow(const NetLook* l, int option) {
@@ -645,10 +638,6 @@ static bool penWouldLock(int npc, int option) {
 }
 
 static void runEntryNow(const MenuEntry* e) {
-	if (e->kind == ENTRY_GROUND_TAG || e->kind == ENTRY_GROUND_HIDE) {
-		groundMark(e->object, e->kind == ENTRY_GROUND_HIDE);
-		return;
-	}
 	if (runPage(e) || runScreen(e)) return;
 	if (runCast(e)) return;
 	if (usingSlot >= 0 && e->kind != ENTRY_USE_NPC && e->kind != ENTRY_USE_PLAYER && e->kind != ENTRY_USE_LOC && e->kind != ENTRY_USE_GROUND) cancelUse();
@@ -833,11 +822,6 @@ static void handleMenu(u32 down, touchPosition touch, circlePosition pad) {
 
 static bool speedHeld; // in controls.inc
 static void speedFollow(u32 held, touchPosition touch);
-static bool dropPress(int x, int y, int width); // in plugingame.inc
-static void dropUpdate(void);
-static void replyUpdate(void);
-static void pressReply(void);
-static bool dropLit; // in bag.inc
 static void runBagTap(void);
 
 static void pressPanel(int x, int y, int width) {
@@ -846,7 +830,6 @@ static void pressPanel(int x, int y, int width) {
 	if (pressGuide(x, y, width)) return;
 	if (!journalActive() && pressScreen(x, y, width)) return;
 	if (!tabEmpty(panelTab) && pressList(x, y, width)) return;
-	if (dropPress(x, y, width)) return;
 	int combatButton = combatButtonAt(x, y, width);
 	if (combatButton >= 0 && !tabEmpty(TAB_COMBAT)) {
 		pressCombat(combatButton);
@@ -934,8 +917,6 @@ static void pressPanel(int x, int y, int width) {
 			pressWorldMapOpen();
 		} else if (w->id == WIDGET_CONTROLS) {
 			pressControlsOpen();
-		} else if (w->id == WIDGET_PLUGINS) {
-			pressPluginsOpen();
 		} else if (w->id == WIDGET_FEEDBACK) {
 			feedbackOpen();
 		} else if (w->id >= WIDGET_FILTER0 && w->id < WIDGET_FILTER_END) {
@@ -944,8 +925,6 @@ static void pressPanel(int x, int y, int width) {
 			pressReportOpen();
 		} else if (w->id == WIDGET_CHAT_PRIVATE) {
 			pressChatPrivate();
-		} else if (w->id == WIDGET_CHAT_REPLY) {
-			pressReply();
 		} else if (w->id == WIDGET_SOCIAL_ADD) {
 			pressSocialAdd();
 		} else if (w->id == WIDGET_SOCIAL_DEL) {
@@ -1066,6 +1045,33 @@ static void bagCursorHold(u32 held) {
 	else if (bagItemAt(from) == bagPressItem) pressBag(from);
 }
 
+static void bagHistoryAdd(int x, int y) {
+	if (bagHistoryCount == BAG_HISTORY) {
+		for (int i = 0; i < BAG_HISTORY - 1; i++) {
+			bagHistoryX[i] = bagHistoryX[i + 1];
+			bagHistoryY[i] = bagHistoryY[i + 1];
+		}
+		bagHistoryCount--;
+	}
+	bagHistoryX[bagHistoryCount] = x;
+	bagHistoryY[bagHistoryCount++] = y;
+}
+
+// Where the stylus really was when it lifted. The last positions are often wrong as it lifts, but a quick drag has no others
+// from where it ends. So one only counts if it goes on from the step before it: about the same way, and not a leap.
+#define BAG_STEADY 4 // pixels that a resting hand moves
+#define BAG_LEAP 3   // times the step before
+static int bagLiftedAt(void) {
+	int at = bagHistoryCount > 1 ? 1 : 0;
+	for (; at + 1 < bagHistoryCount; at++) {
+		int bx = bagHistoryX[at] - bagHistoryX[at - 1], by = bagHistoryY[at] - bagHistoryY[at - 1];
+		int dx = bagHistoryX[at + 1] - bagHistoryX[at], dy = bagHistoryY[at + 1] - bagHistoryY[at];
+		int before = bx * bx + by * by, step = dx * dx + dy * dy;
+		if (step > BAG_STEADY * BAG_STEADY && (bx * dx + by * dy <= 0 || step > before * BAG_LEAP * BAG_LEAP)) break;
+	}
+	return at;
+}
+
 // A press on a bag slot is one of three things, decided by what the stylus does next:
 // moving it far enough is a drag, holding it still long enough is the menu, and lifting it early is a tap.
 // Once it becomes a drag it can no longer open the menu, and once the menu opens the drag is over.
@@ -1076,12 +1082,7 @@ static void handleBagPress(u32 held, touchPosition touch) {
 		if (touch.px == 0 && touch.py == 0) return;
 		bagTouchX = touch.px;
 		bagTouchY = touch.py;
-		for (int i = 0; i < 2; i++) {
-			bagHistoryX[i] = bagHistoryX[i + 1];
-			bagHistoryY[i] = bagHistoryY[i + 1];
-		}
-		bagHistoryX[2] = touch.px;
-		bagHistoryY[2] = touch.py;
+		bagHistoryAdd(touch.px, touch.py);
 		int dx = bagTouchX - bagStartX, dy = bagTouchY - bagStartY;
 		bagFarSamples = dx * dx + dy * dy >= BAG_DRAG_PIXELS * BAG_DRAG_PIXELS ? bagFarSamples + 1 : 0;
 		if (bagFarSamples >= 2) bagDragging = true;
@@ -1096,9 +1097,9 @@ static void handleBagPress(u32 held, touchPosition touch) {
 	}
 	int from = bagPressSlot;
 	bagPressSlot = -1;
-	// The oldest kept position is from before the stylus began to lift, so it is where it was really resting.
-	if (bagDragging) bagDrop(from, bagSlotAt(bagHistoryX[0], bagHistoryY[0], 320));
-	else if (!dropLit || bagItemAt(from) == bagPressItem) runBagTap(); // never drops what took its place meanwhile
+	const int lifted = bagLiftedAt();
+	if (bagDragging) bagDrop(from, bagSlotAt(bagHistoryX[lifted], bagHistoryY[lifted], 320));
+	else runBagTap();
 }
 
 // A worn stick does not come to rest in the middle, so the first part of the way counts for nothing. What is left of it
@@ -1173,10 +1174,6 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 	}
 	if (menuOpen) {
 		handleMenu(down, touch, pad);
-		return;
-	}
-	if ((down & KEY_X) && prefs[PREF_REPLY] && prefs[PREF_REPLY_WITH] != 2 && online && !net.inLobby && bagPressSlot < 0 && !touchPending) {
-		pressReply();
 		return;
 	}
 	if (down & (KEY_A | KEY_Y)) {
@@ -1282,10 +1279,8 @@ static void handleInput(u32 down, u32 held, touchPosition touch, circlePosition 
 				bagFarSamples = 0;
 				bagStartX = bagTouchX = touch.px;
 				bagStartY = bagTouchY = touch.py;
-				for (int i = 0; i < 3; i++) {
-					bagHistoryX[i] = touch.px;
-					bagHistoryY[i] = touch.py;
-				}
+				bagHistoryCount = 0;
+				bagHistoryAdd(touch.px, touch.py);
 				touchStart = nowMs();
 			} else if (wornSlotAt(touch.px, touch.py, 320) >= 0 && wornItemAt(wornSlotAt(touch.px, touch.py, 320)) >= 0) {
 				// No dragging here, so this works exactly like the game view.

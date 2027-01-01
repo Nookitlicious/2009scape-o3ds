@@ -178,8 +178,7 @@ static int panelLayout(int width, Widget* out) {
 		out[n++] = (Widget){right, top + 56, 146, 26, WIDGET_AUDIO, "Audio"};
 		out[n++] = (Widget){left, top + 84, 146, 26, WIDGET_CONTROLS, "Controls"};
 		out[n++] = (Widget){right, top + 84, 146, 26, WIDGET_HOUSE, "House"};
-		out[n++] = (Widget){left, top + 112, feedbackOn() ? 146 : 300, 26, WIDGET_PLUGINS, "Plugins"};
-		if (feedbackOn()) out[n++] = (Widget){right, top + 112, 146, 26, WIDGET_FEEDBACK, "App Feedback"};
+		if (feedbackOn()) out[n++] = (Widget){left, top + 112, 300, 26, WIDGET_FEEDBACK, "App Feedback"};
 	} else if (panelTab == TAB_WORN) {
 		out[n++] = (Widget){width - 78, CONTENT_TOP + 6, 72, 34, WIDGET_WORN_STATS, "Stats"};
 		out[n++] = (Widget){width - 78, CONTENT_TOP + 46, 72, 34, WIDGET_WORN_DEATH, "On death"};
@@ -200,17 +199,9 @@ static int panelLayout(int width, Widget* out) {
 		out[n++] = (Widget){6 + quarter * 2, barY, quarter - 2, 21, WIDGET_CLAN_KICK, "Kick"};
 		out[n++] = (Widget){6 + quarter * 3, barY, quarter, 21, WIDGET_CLAN_LOOT, "LootShare"};
 	} else if (panelTab == TAB_CHAT) {
-		if (prefs[PREF_REPLY] && prefs[PREF_REPLY_WITH] != 1) {
-			int part = (width - 12) / 4;
-			out[n++] = (Widget){6, barY, part - 2, 21, WIDGET_CHAT_SAY, "Say"};
-			out[n++] = (Widget){6 + part, barY, part - 2, 21, WIDGET_CHAT_QUICK, "Quick"};
-			out[n++] = (Widget){6 + part * 2, barY, part - 2, 21, WIDGET_CHAT_PRIVATE, "Private"};
-			out[n++] = (Widget){6 + part * 3, barY, part, 21, WIDGET_CHAT_REPLY, "Reply"};
-		} else {
-			out[n++] = (Widget){6, barY, third - 2, 21, WIDGET_CHAT_SAY, "Say"};
-			out[n++] = (Widget){8 + third, barY, third - 2, 21, WIDGET_CHAT_QUICK, "Quick"};
-			out[n++] = (Widget){10 + 2 * third, barY, third - 2, 21, WIDGET_CHAT_PRIVATE, "Private"};
-		}
+		out[n++] = (Widget){6, barY, third - 2, 21, WIDGET_CHAT_SAY, "Say"};
+		out[n++] = (Widget){8 + third, barY, third - 2, 21, WIDGET_CHAT_QUICK, "Quick"};
+		out[n++] = (Widget){10 + 2 * third, barY, third - 2, 21, WIDGET_CHAT_PRIVATE, "Private"};
 		// The bar under the original's chat: who is heard, and reporting someone.
 		static const char* const NAMES[3] = {"Public", "Private", "Trade"};
 		int quarter = (width - 12) / 4;

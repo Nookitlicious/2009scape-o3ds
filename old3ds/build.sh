@@ -28,8 +28,11 @@ art=$stage/art
 python3 ../app/cia/make_art.py $art 2>/dev/null || { mkdir -p $art; python3 ../app/cia/make_art.py $art; }
 for a in banner icon; do if [ -f ../app/cia/art/$a.png ]; then cp ../app/cia/art/$a.png $art/$a.png; fi; done
 sound=$art/silence.wav; if [ -f ../app/cia/art/jingle.wav ]; then sound=../app/cia/art/jingle.wav; fi
-bannertool makebanner -i $art/banner.png -a $sound -o $art/banner.bnr
-bannertool makesmdh -s "2009scape Old 3DS" -l "2009scape Old 3DS" -p "deathbygin" -i $art/icon.png -o $art/icon.smdh
+picture="-i $art/banner.png"; show=visible,allow3d,recordusage
+# A 3D banner takes the place of the picture, and the HOME Menu ignores it without that flag.
+if [ -f ../app/cia/art/banner.cgfx ]; then picture="-ci ../app/cia/art/banner.cgfx"; show=$show,extendedbanner; fi
+bannertool makebanner $picture -a $sound -o $art/banner.bnr
+bannertool makesmdh -s "2009scape Old 3DS" -l "2009scape Old 3DS" -p "deathbygin" -f $show -i $art/icon.png -o $art/icon.smdh
 # The numbers of the version, as for the usual one.
 IFS=. read -r major minor micro <<< "$(sed -n 's/^#define APP_VERSION "\([0-9.]*\).*/\1/p' source/version.h)"
 for kind in cia cci; do

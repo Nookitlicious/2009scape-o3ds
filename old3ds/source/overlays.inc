@@ -248,6 +248,7 @@ static void overlaysUpload(int which) {
 		GSPGPU_FlushDataCache(overlayBuffer, (u32)(count * OVERLAYS_BLOCK));
 		C3D_SyncTextureCopy((u32*)overlayBuffer, 0, (u32*)((u8*)overlayLayers[which].tex.data + at * OVERLAYS_BLOCK), 0, (u32)(count * OVERLAYS_BLOCK), 8);
 	}
+	fixedKnown = false; // this went over it
 	overlayUploads++;
 }
 

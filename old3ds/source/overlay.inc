@@ -2,7 +2,6 @@
 // so each letter goes out as small rectangles, one per run of pixels. Nothing is built when there is no text.
 
 #define OVERLAY_VERTS 12000
-#define BAR_VERTS 1200        // kept for the status bar, and more than it ever takes
 #define OVERLAY_ROWS 4        // the most message rows shown at once
 #define OVERLAY_SHOW_MS 5000
 #define OVERHEAD_SHOW_MS 3000 // 150 of the client's 20 ms ticks
@@ -25,7 +24,8 @@ typedef struct {
 static GameFont smallFont, overheadFont, panelFont;
 static bool fontsLoaded;
 static u8* overlayBuffer = NULL;
-static int overlayFrame, overlayVerts, overlayMost = OVERLAY_VERTS;
+static int overlayFrame; // for the self-test, which sees by it that there was a new picture
+static int overlayVerts, overlayMost = OVERLAY_VERTS;
 static u8* overlayOut;
 static OverlayRow overlayRows[OVERLAY_ROWS]; // oldest first
 static int overlayRowCount;
@@ -175,9 +175,6 @@ static void clipNone(void) {
 }
 
 static u8 overlaySolid = 255;
-
-static void putGroundNames(int width); // in pluginground.inc
-static void putPlayerNames(int width); // in pluginnames.inc
 
 static void putBlock(int x, int y, int length, int height, u8 r, u8 g, u8 b, int width) {
 	int bottom = y + height, right = x + length;
@@ -408,8 +405,7 @@ static u32 speechColour(int colour, int t, int tick) {
 }
 
 // Where speech is already, so that what comes later goes above it. The first to be placed stay where they are.
-#define NAMES_MOST 8 // of players, by the plugin, which speech keeps clear of as well
-#define SPEECH_PLACES (OVERHEAD_LIMIT + NAMES_MOST)
+#define SPEECH_PLACES OVERHEAD_LIMIT
 static struct { int x, half, bottom, height; } speechAt[SPEECH_PLACES];
 static int speechCount, speechMoved; // moved is for the self-test
 
@@ -842,24 +838,32 @@ static void putTip(int width) {
 	tipVerts = overlayVerts - before;
 }
 
+// Asked for anew each time: only asking for it tells the library that it has changed. Without, what follows is drawn from the
+// list before it.
+static void overlayReads(const u8* from) {
+	C3D_BufInfo* buf = C3D_GetBufInfo();
+	BufInfo_Init(buf);
+	BufInfo_Add(buf, from, VERT_SIZE, 2, 0x10);
+}
+
+static void fixedUpdate(int width); // in fixed.inc
+static int fixedVerts;
+static bool fixedKnown;
+
+// What moves is built for every picture, in the first half of the buffer. What mostly stays as it is, is in the other half. The
+// GPU is done with both by now, since beginning a frame waits for it.
 static void drawTextOverlay(void) {
 	if (!online || !fontsLoaded) return;
 	if (!overlayBuffer) overlayBuffer = linearAlloc(OVERLAY_VERTS * VERT_SIZE * 2);
 	if (!overlayBuffer) return;
 	int width = gameOnBottom ? 320 : 400, shown = 0;
 	u32 now = (u32)nowMs();
-	overlayOut = overlayBuffer + overlayFrame * OVERLAY_VERTS * VERT_SIZE;
+	overlayOut = overlayBuffer;
 	overlayVerts = 0;
 	overlayMost = OVERLAY_VERTS;
-	// Room is kept for a hint, as much as it last took, so that a crowd's speech does not cut it short.
 	const int menuRoom = !menuOverGame() ? 0 : menuVerts ? menuVerts + 300 : 7000;
 	overlayMost -= menuRoom;
-	if (dialogIsHint()) overlayMost -= overlayHintVerts ? overlayHintVerts + 300 : OVERLAY_VERTS / 2;
-	if (tip.shown) overlayMost -= tipVerts + 600;
-	if (barRoom()) overlayMost -= BAR_VERTS;
 	speechCount = 0;
-	putPlayerNames(width); // these two behind all else
-	putGroundNames(width);
 	for (int i = 0; i < net.npcCount; i++) {
 		const NpcDef* d = npcHere(net.npcs[i].type) ? npcShown(net.npcs[i].type) : NULL;
 		if (d) putHeadIcons(&net.npcs[i], d, -1, d->headIcon, width);
@@ -881,30 +885,9 @@ static void drawTextOverlay(void) {
 	int cycles = (int)((now - cycleAt) / 20), pictureAt[2];
 	cycleAt += (u32)cycles * 20;
 	putOverlays(width, cycles, pictureAt);
-	overlayMost = OVERLAY_VERTS - menuRoom;
-	putStatusBar(width);
-	putTip(width);
-	putOrbs(width);
-	int rowsEnd = overlaysFloor() - 4, before = overlayVerts;
-	rowsEnd -= putDialogHint(rowsEnd, width);
-	overlayHintVerts = overlayVerts - before;
-	int rowHeight = smallFont.lineHeight + 1, restart = net_reboot_seconds(&net);
-	if (restart > 0) {
-		char text[48];
-		snprintf(text, sizeof(text), "System update in: %d:%02d", restart / 60, restart % 60);
-		rowsEnd -= rowHeight;
-		putText(&smallFont, text, footLeft(), rowsEnd, 255, 255, 0, width);
-	}
-	for (int i = 0; i < overlayRowCount; i++) {
-		const OverlayRow* row = &overlayRows[i];
-		putText(&smallFont, row->text, footLeft(), rowsEnd - (overlayRowCount - i) * rowHeight, row->r, row->g, row->b, width);
-	}
-	updateSplit(width);
-	putSplit(rowsEnd - overlayRowCount * rowHeight - 2, width);
-	putSwapButton(width);
-	putRulesButton(width);
-	putPlugins(width);
+	fixedUpdate(width);
 	overlayMost = OVERLAY_VERTS;
+	const int moving = overlayVerts;
 	menuVerts = 0;
 	if (menuOverGame()) { // in front of everything else
 		int from = overlayVerts;
@@ -912,16 +895,14 @@ static void drawTextOverlay(void) {
 		menuDraw(NULL);
 		menuVerts = overlayVerts - from;
 	}
-	if (overlayVerts == 0) return;
+	if (overlayVerts + fixedVerts == 0) return;
 	overlayFrame ^= 1;
 	C3D_Mtx ortho;
 	Mtx_OrthoTilt(&ortho, 0.0f, (float)width, 240.0f, 0.0f, -1.0f, 1.0f, true);
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uLoc_mvp, &ortho);
 	C3D_CullFace(GPU_CULL_NONE);
 	C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-	C3D_BufInfo* buf = C3D_GetBufInfo();
-	BufInfo_Init(buf);
-	BufInfo_Add(buf, overlayOut, VERT_SIZE, 2, 0x10);
+	overlayReads(overlayOut);
 	int done = 0;
 	for (int i = 0; i < 2; i++) {
 		if (pictureAt[i] < 0) continue;
@@ -929,7 +910,15 @@ static void drawTextOverlay(void) {
 		drawOverlayQuad(i, pictureAt[i]);
 		done = pictureAt[i] + 6;
 	}
-	drawOverlayPart(done, overlayVerts);
+	drawOverlayPart(done, moving);
+	if (fixedVerts) {
+		overlayReads(overlayBuffer + OVERLAY_VERTS * VERT_SIZE);
+		C3D_DrawArrays(GPU_TRIANGLES, 0, fixedVerts);
+	}
+	if (overlayVerts > moving) { // the menu
+		overlayReads(overlayOut);
+		C3D_DrawArrays(GPU_TRIANGLES, moving, overlayVerts - moving);
+	}
 	C3D_CullFace(GPU_CULL_BACK_CCW);
 	C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
 }

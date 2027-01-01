@@ -12,40 +12,7 @@ static long roofSearches = 0;
 #define PREF_NO_HEALTH 26 // no hitpoints on the game
 #define PREF_NO_PRAYER 27 // no prayer points on the game
 // 28 was whether L and R go through the tabs, which every button can be set to do now
-#define PREF_SLAYER 29    // the first of the plugins, which are all off at first
-#define PREF_XP_DROPS 30
-#define PREF_XP_TOTAL 31
-#define PREF_GLOBES 32
-#define PREF_CLUES 33
-#define PREF_DEAR 34
-#define PREF_ATTACK 35
-#define PREF_WORTH 36
-#define PREF_DROP 37
-#define PREF_REPLY 38
-#define PREF_GROUND 39
-#define PREF_GROUND_PRICE 40
-#define PREF_NAMES 41
-// The settings of each plugin. 0 is how it is at first.
-#define PREF_SLAYER_SHOW 42
-#define PREF_XP_SPEED 43
-#define PREF_TOTAL_COUNT 44
-#define PREF_GLOBE_STAY 45
-#define PREF_GLOBE_MANY 46
-#define PREF_CLUE_SHORT 47
-#define PREF_DEAR_COLOUR 48
-#define PREF_ATTACK_WITHIN 49
-#define PREF_WORTH_PRICE 50
-#define PREF_WORTH_NO_COINS 51
-#define PREF_DROP_ONCE 52
-#define PREF_REPLY_WITH 53
-#define PREF_GROUND_LINES 54
-#define PREF_GROUND_MANY 55
-#define PREF_NAMES_WHO 56
-#define PREF_NAMES_MANY 57
-#define PREF_NAMES_SELF 58
-#define PREF_STATUS 59       // a plugin as well
-#define PREF_STATUS_CLOCK 60
-#define PREF_STATUS_BATTERY 61
+// 29 to 61 are the plugins of the usual version, which this one does not have
 #define PREF_FPS 62          // the most frames a second, or 0 for no limit
 #define FPS_LEAST 10
 #define FPS_MOST 60          // what the screens show

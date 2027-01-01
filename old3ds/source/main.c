@@ -98,12 +98,16 @@ static const char* const SCENE_NAMES[] = {"lumbridge", "varrock", "grand_exchang
 #define SCENE_COUNT 3
 static const int SCENE_TILES[SCENE_COUNT][2] = {{3222, 3218}, {3213, 3428}, {3165, 3487}};
 #ifdef OLD3DS
-static const float RADII_MOST[] = {9, 12, 15, 18}; // no further than there are squares
-static float RADII[] = {9, 12, 15, 18};              // what is shown now, which viewAdapt brings in when the game gets slow
+static const float RADII_MOST[] = {9, 12}; // further takes more than this console has
+static float RADII[] = {9, 12};            // what is shown now, which viewAdapt brings in when the game gets slow
 #else
 static const int RADII[] = {15, 20, 25, 28};
 #endif
+#ifdef OLD3DS
+#define RADIUS_COUNT 2
+#else
 #define RADIUS_COUNT 4
+#endif
 static const char* const MODE_NAMES[] = {"before", "after"}; // the benchmark compares drawing whole cells with leaving out what is not in view
 #define MODE_COUNT 2
 
@@ -198,6 +202,7 @@ static bool mapVisible(void);
 #include "mapload.inc"
 #include "camera.inc"
 #include "roofs.inc"
+#include "noplugins.inc"
 
 static bool loadScene(int index) {
 	int x = SCENE_TILES[index][0], y = SCENE_TILES[index][1], zoneX = x >> 3, zoneY = y >> 3;
@@ -341,9 +346,6 @@ static void updateScreens(void);
 static void updateOverlays(double frameMs);
 static void updateOrbs(void);
 static void putOrbs(int width);
-static void putPlugins(int width);
-static void putStatusBar(int width);
-static int barRoom(void); // what the status bar takes of the top of the game
 static void putSwapButton(int width);
 static void drawOverlayPicture(void);
 static void putOverlays(int width, double cycles, int* at);
@@ -386,7 +388,8 @@ static int bagPressSlot = -1, bagPressItem = -1; // the slot the stylus went dow
 static int bagTouchX, bagTouchY, bagStartX, bagStartY;
 static bool bagDragging = false;
 static int bagFarSamples = 0;
-static int bagHistoryX[3], bagHistoryY[3]; // recent stylus positions, newest last
+#define BAG_HISTORY 4
+static int bagHistoryX[BAG_HISTORY], bagHistoryY[BAG_HISTORY], bagHistoryCount = 0; // recent stylus positions, newest last
 static int bagItemAt(int slot);
 static void pressBag(int slot);
 static void buildBagMenu(int slot);
@@ -967,9 +970,7 @@ end:
 
 #include "binds.inc"
 #include "input.inc"
-#include "pluginitems.inc"
 #include "bag.inc"
-#include "pluginbag.inc"
 #include "worn.inc"
 #include "stats.inc"
 #include "quests.inc"
@@ -1047,6 +1048,7 @@ static bool updateLogFrame(void);
 #define VIEW_SLOW_MS 32.0 // of work, without the waiting for the next picture's turn. More than this, and less of the map is drawn
 #define VIEW_FAST_MS 26.0 // and with less than this more again, up to what was chosen
 #define VIEW_FRAMES 12
+#define VIEW_AGAIN_MS 6000 // once it was brought in, it stays so for this long. Or it would go out, be slow again and come back in all the time
 static bool viewHeld = false; // for the self-test
 
 // Brings the edge of the map in while drawing takes too long, and lets it out again after. The fog ends where the map does,
@@ -1055,6 +1057,7 @@ static void viewAdapt(double frameMs) {
 	static int chosen = -1, count = 0;
 	static double sum = 0, drawing = 0;
 	static float want = 0;
+	static u32 broughtIn = 0;
 	const float most = RADII_MOST[radiusIndex];
 	float* now = &RADII[radiusIndex];
 	if (chosen != radiusIndex || viewHeld) {
@@ -1070,8 +1073,11 @@ static void viewAdapt(double frameMs) {
 	sum += frameMs;
 	drawing += busy < frameMs ? busy : frameMs;
 	if (++count >= VIEW_FRAMES) {
-		if (sum > VIEW_SLOW_MS * count && drawing > sum * 0.6) want -= 1.0f;
-		else if (sum < VIEW_FAST_MS * count) want += 0.5f;
+		if (sum > VIEW_SLOW_MS * count && drawing > sum * 0.6) {
+			want -= 1.0f;
+			broughtIn = (u32)nowMs();
+		}
+		else if (sum < VIEW_FAST_MS * count && (u32)nowMs() - broughtIn >= VIEW_AGAIN_MS) want += 0.5f;
 		want = want < VIEW_LEAST ? VIEW_LEAST : want > most ? most : want;
 		count = 0;
 		sum = drawing = 0;
@@ -1194,7 +1200,6 @@ static void frameTick(double frameMs, bool* sceneReady) {
 #include "clan.inc"
 #include "report.inc"
 #include "controls.inc"
-#include "plugins.inc"
 #include "feedback.inc"
 #include "market.inc"
 #include "settings.inc"
@@ -1214,10 +1219,7 @@ static void screenAdopt(int id, Sprite* sprite, bool bad) {
 }
 #include "overlays.inc"
 #include "orbs.inc"
-#include "statusbar.inc"
-#include "plugingame.inc"
-#include "pluginground.inc"
-#include "pluginnames.inc"
+#include "fixed.inc"
 #if defined(OLD3DS) && !defined(OLD3DS_TEST) // the self-test holds many pictures of the screen, which there is no room for
 static void capture(gfxScreen_t screen, const char* path) {
 	(void)screen;
@@ -1234,7 +1236,6 @@ static void runOnlineTest(bool* sceneReady) {
 #include "route.inc"
 #include "getfiles.inc"
 #include "update.inc"
-#include "prices.inc"
 
 int main(int argc, char** argv) {
 	clockBegin();
@@ -1286,7 +1287,6 @@ int main(int argc, char** argv) {
 		updateStart();
 		return 0;
 	}
-	pricesLoad();
 	world_step_hook = loadingOpened;
 	int opened = world_open(&world, "sdmc:/3ds/rs3ds/cache", "sdmc:/3ds/rs3ds/xteas.json", brightnessPower(prefs[PREF_BRIGHTNESS]));
 	bool left = false;
@@ -1306,7 +1306,6 @@ int main(int argc, char** argv) {
 		texturesInit(); // before anything else needs the memory and the processors
 		loadingTo("Preparing the shadows and the water", NULL, 80);
 		layInit();
-		discInit();
 		loadingTo("Preparing the characters", NULL, 86);
 		loaderBegin();
 		js5_ready_hook = readyTake;

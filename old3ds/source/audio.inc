@@ -12,7 +12,7 @@
 #define AUDIO_EFFECT_BYTES (1024u * 1024)
 #define AUDIO_SONG_BYTES (3u * 1024 * 1024) // the largest song has 2.8 MB of samples and most have 1
 #define AUDIO_LATE_CYCLES 50 // a sound that could not be read by then is not worth playing
-#define AUDIO_SETTINGS_FILE AUTOTEST_DIR "sound_old.txt" // not the usual version's, which has music on
+#define AUDIO_SETTINGS_FILE AUTOTEST_DIR "sound_o3d.txt" // not the usual version's
 #define AUDIO_FADE 2
 #define AUDIO_AT_ONCE 10000
 #define TITLE_SONG "scape main"
@@ -52,8 +52,8 @@ typedef struct {
 } SoundPlace;
 
 static bool audioReady = false, audioNoFirmware = false;
-// Music is off until it is asked for: mixing it takes about a tenth of this console's time.
-static int effectVolume = 127, musicVolume = 0, areaVolume = 127;
+// Mixing the music takes about a tenth of this console's time, but the game is not the same without it.
+static int effectVolume = 127, musicVolume = 255, areaVolume = 127;
 static volatile bool audioStereo = true;
 static bool audioSettingsChanged = false;
 static Voice voices[AUDIO_VOICES];

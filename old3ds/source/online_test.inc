@@ -4638,14 +4638,15 @@ static bool effectsFocusTest(void) {
 #include "gaps_test.inc"
 #include "floor_test.inc"
 #include "texture_test.inc"
+#define discsDrawn 0 // nobody has a shadow in this version
 #include "shadow_test.inc"
 #include "typing_test.inc"
 #include "box_test.inc"
-#include "plugin_test.inc"
 #include "prospect_test.inc"
 #include "style_test.inc"
 #include "rules_test.inc"
 #include "look_test.inc"
+#include "shift_test.inc"
 #include "light_test.inc"
 #include "hover_test.inc"
 #include "feedback_test.inc"
@@ -4694,11 +4695,12 @@ static void runFocusTest(void) {
 	if (strcmp(testFocus, "feedback") == 0) ok = feedbackTest();
 	if (strcmp(testFocus, "ground") == 0) ok = groundFocusTest();
 	if (strcmp(testFocus, "feedbacklive") == 0) ok = feedbackLiveTest();
-	if (strncmp(testFocus, "plug-", 5) == 0) ok = pluginTest(testFocus + 5);
 	if (strcmp(testFocus, "prospect") == 0) ok = prospectTest();
 	if (strcmp(testFocus, "style") == 0) ok = styleTest();
 	if (strcmp(testFocus, "rules") == 0) ok = rulesTest();
 	if (strcmp(testFocus, "look") == 0) ok = lookTest();
+	if (strcmp(testFocus, "shift") == 0) ok = shiftTest();
+	if (strcmp(testFocus, "rows") == 0) ok = rowsFocusTest();
 	if (strcmp(testFocus, "guidetalk") == 0) ok = guideTalkTest();
 	if (strcmp(testFocus, "typing") == 0) ok = typingTest(false);
 	if (strcmp(testFocus, "typingalone") == 0) ok = typingTest(true);
@@ -4785,6 +4787,7 @@ static void runFocusTest(void) {
 #ifdef OLD3DS_TEST
 	if (strcmp(testFocus, "oldtour") == 0) ok = oldTourTest(0, 14);
 	if (strcmp(testFocus, "oldpad") == 0) ok = oldPadTest();
+	if (strcmp(testFocus, "oldfixed") == 0) ok = oldTagsTest() & oldFixedTest();
 	if (strcmp(testFocus, "oldcrowd") == 0) ok = oldTourTest(2, 3);
 	if (strcmp(testFocus, "oldone") == 0) ok = oldTourTest(9, 12);
 	if (strcmp(testFocus, "oldshort") == 0) ok = oldTourTest(0, 7);

@@ -34,9 +34,12 @@ static const struct {
 #define BIND_COUNT ((int)(sizeof(BINDS) / sizeof(BINDS[0])))
 #define BINDS_FILE AUTOTEST_DIR "buttons-old.txt"
 
-// Second ones, which only make sense for buttons that are not there.
+#define BIND_REPLY 5 // a plugin of the usual version. Here it only holds a button that does nothing
+static bool bindsAsNew = false; // for the self-test, which mostly has the buttons of a New 3DS
+
+// Second ones, which only make sense for buttons that are not there, and what this version does not have.
 static bool bindHidden(int action) {
-	return action == 1 || action == 3 || action == 12 || action == 13;
+	return action == 1 || action == 3 || action == 12 || action == 13 || (action == BIND_REPLY && !bindsAsNew);
 }
 
 
@@ -44,7 +47,6 @@ static bool bindHidden(int action) {
 #define BIND_TILT_DOWN 15
 static const u8 BINDS_FIRST[BIND_COUNT] = {0, 1, 2, 3, 4, 5, BIND_TILT_UP, BIND_TILT_DOWN, 7, 6, 10, 11, 12, 13, 8, 9, 16};
 static u8 binds[BIND_COUNT]; // for each action, whose button it has
-static bool bindsAsNew = false; // for the self-test, which mostly has the buttons of a New 3DS
 static int bindAsked = -1;     // the action that waits for a button
 static u32 bindLetGo = 0;      // the button that was chosen, which does nothing until it is let go
 static bool bindSure = false;  // the reset was pressed once
@@ -80,6 +82,7 @@ static void bindSet(int action, int button) {
 	int other = 0;
 	while (binds[other] != button) other++;
 	if (other == action) snprintf(bindSays, sizeof(bindSays), "%s is still %s.", BINDS[action].name, BINDS[button].says);
+	else if (bindHidden(other)) snprintf(bindSays, sizeof(bindSays), "%s: %s. Nothing uses %s now.", BINDS[action].name, BINDS[button].says, BINDS[binds[action]].says);
 	else snprintf(bindSays, sizeof(bindSays), "%s: %s. %s: %s.", BINDS[action].name, BINDS[button].says, BINDS[other].name, BINDS[binds[action]].says);
 	binds[other] = binds[action];
 	binds[action] = (u8)button;
